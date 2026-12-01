@@ -18,6 +18,7 @@
   "Remote sessions" in SECURITY.md.
 - The README now says why ttmux is called ttmux.
 
+## 1.1.4 — 2026-11-17
 
 - The detach key now detaches only the client that pressed it. Before,
   when more than one terminal was attached to the same session, a
