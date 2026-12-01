@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- On Linux, `connect` could hang before the remote tabs appeared, and
+  never show them. It now connects every time.
+
 ## 1.2.0 — 2026-12-01
 
 - ttmux can now show the windows of a ttmux session on another host in

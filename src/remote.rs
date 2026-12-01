@@ -507,11 +507,15 @@ pub fn proxy() -> Result<()> {
         }
     };
     let mut up = sock.try_clone()?;
+    // `dyn` on purpose: on Linux, io::copy between these concrete types
+    // uses splice(2), and a splice blocked on the socket holds the pipe's
+    // lock, so the far end cannot read the sentinel already in it and never
+    // sends the `Mirror` the socket is waiting for.
     std::thread::spawn(move || {
-        let _ = io::copy(&mut stdin, &mut up);
+        let _ = io::copy(&mut stdin as &mut dyn Read, &mut up as &mut dyn Write);
         let _ = up.shutdown(std::net::Shutdown::Write);
     });
-    let _ = io::copy(&mut sock, &mut stdout);
+    let _ = io::copy(&mut sock as &mut dyn Read, &mut stdout as &mut dyn Write);
     Ok(())
 }
 
