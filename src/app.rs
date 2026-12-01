@@ -1777,13 +1777,23 @@ impl App {
                 (last, parts)
             }
         };
+        // `keys` takes any name the user invents; everything else must be a
+        // real option, so a typo is an error and not a dead setting. Real
+        // means known to this build: a config written by an older ttmux
+        // lacks the options added since.
+        let defaults = toml::Value::try_from(Config::default())?;
+        let known = path
+            .iter()
+            .try_fold(&defaults, |v, p| v.get(p))
+            .is_some_and(|t| binding.is_some() || t.get(last).is_some());
+        if !known {
+            bail!("no such option: {key}");
+        }
         let mut cur = &mut doc;
         for part in path {
-            // A hand-written config need not have every section in it, and
-            // `[keys]` is missing from most of them.
+            // A hand-written config need not have every section in it.
             cur = cur
                 .as_table_mut()
-                .filter(|t| t.contains_key(part) || part == "keys")
                 .and_then(|t| {
                     t.entry(part)
                         .or_insert_with(|| toml::Value::Table(Default::default()));
@@ -1794,11 +1804,6 @@ impl App {
         let table = cur
             .as_table_mut()
             .ok_or_else(|| anyhow::anyhow!("no such option: {key}"))?;
-        // `keys` takes any name the user invents; everything else must
-        // already be there, so a typo is an error and not a dead setting.
-        if !table.contains_key(last) && binding.is_none() {
-            bail!("no such option: {key}");
-        }
         table.insert(last.to_string(), parse_scalar(value));
         let text = toml::to_string_pretty(&doc)?;
         // Parsed before it is written: a bad value must not leave a config
@@ -4652,6 +4657,9 @@ mod tests {
         let cfg: Config = toml::from_str(&text).unwrap();
         assert_eq!(cfg.keys.get("ctrl+b ."), Some(&"rename-tab".to_string()));
         assert!(a.set_option("general.nonsense", "1").is_err());
+        // Missing from the file, as it is from one an older ttmux wrote.
+        a.set_option("general.debug", "true").unwrap();
+        assert!(a.cfg.general.debug);
         // Written and read back by the same spelling.
         assert_eq!(
             a.show_options(Some("keys.ctrl+b ."), false).unwrap(),
