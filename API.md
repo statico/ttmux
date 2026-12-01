@@ -377,9 +377,9 @@ that is already there; no port is opened on either host. ssh runs with
 once by hand first if it asks for anything. The remote session is the one
 named `main`, and it needs this version of ttmux (`ttmux upgrade` it).
 
-The remote windows appear as tabs named after the host. Keys, splits and
-closes go to the remote panes. If the link drops, the tabs are marked
-offline and ttmux reconnects on its own. The key is `ctrl+t g`.
+The remote windows appear as tabs next to your own. Keys, splits and closes
+go to the remote panes. If the link drops, their names are struck through
+and ttmux reconnects on its own. The key is `ctrl+t g`.
 
 ```
 ttmux connect macmini

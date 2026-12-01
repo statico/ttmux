@@ -1144,16 +1144,20 @@ impl App {
                     }
                     layout.insert(first, None, None);
                     self.tabs.push(Tab {
-                        name: String::new(),
+                        name: format!("{}", self.tabs.len() + 1),
                         layout,
                         focus: first,
                         last: None,
-                        renamed: true,
+                        renamed: false,
                     });
                     self.tabs.len() - 1
                 }
             };
-            self.tabs[ti].name = format!("{host} {label}");
+            let t = &mut self.tabs[ti];
+            t.renamed = !label.is_empty();
+            if t.renamed {
+                t.name = label;
+            }
             for id in ids {
                 if !self.tabs.iter().any(|t| t.layout.ids().contains(&id)) {
                     let near = self.tabs[ti].focus;
@@ -1223,7 +1227,7 @@ impl App {
         // Panes that are themselves remote are left out, so two hosts that
         // connect to each other do not echo forever.
         let mut tree: Tree = vec![];
-        for (i, t) in self.tabs.iter().enumerate() {
+        for t in &self.tabs {
             let panes: Vec<_> = t
                 .layout
                 .ids()
@@ -1234,7 +1238,16 @@ impl App {
                 })
                 .collect();
             if !panes.is_empty() {
-                tree.push((self.tab_label(i, t), panes));
+                // Only a name given by hand: an unnamed tab is numbered and
+                // titled here like any other.
+                tree.push((
+                    if t.renamed {
+                        t.name.clone()
+                    } else {
+                        String::new()
+                    },
+                    panes,
+                ));
             }
         }
         let mut out = vec![];
@@ -3230,6 +3243,19 @@ impl App {
                         (label, i == self.tab)
                     })
                     .collect();
+                // A remote host's tabs, while its link is down.
+                let offline: Vec<bool> = self
+                    .tabs
+                    .iter()
+                    .map(|t| {
+                        t.layout.ids().iter().any(|id| {
+                            self.slots
+                                .get(id)
+                                .and_then(|s| s.pane.remote.as_ref())
+                                .is_some_and(|r| !r.up())
+                        })
+                    })
+                    .collect();
                 let panes: Vec<(String, AgentState)> = self.tabs[self.tab]
                     .layout
                     .ids()
@@ -3246,6 +3272,7 @@ impl App {
                     },
                     zoomed,
                     tabs: &tabs,
+                    offline: &offline,
                     panes: &panes,
                     alerts,
                     message: self.message.as_ref().map(|(m, _)| m.as_str()),
@@ -3447,15 +3474,6 @@ impl App {
     /// a split, that title belongs to a pane, and the tab keeps its number.
     /// A tab the user named keeps that name either way.
     fn tab_label(&self, i: usize, t: &Tab) -> String {
-        let offline = t.layout.ids().iter().any(|id| {
-            self.slots
-                .get(id)
-                .and_then(|s| s.pane.remote.as_ref())
-                .is_some_and(|r| !r.up())
-        });
-        if offline {
-            return format!("{} (offline)", t.name);
-        }
         if t.renamed {
             return t.name.clone();
         }

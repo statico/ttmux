@@ -47,6 +47,7 @@ fn scene(cfg: &Config, layout: &Layout, focus: u32, w: u16, h: u16) -> Buffer {
             mode: "tiling",
             zoomed: false,
             tabs: &[("1:sh".into(), true)],
+            offline: &[],
             panes: &[("sh".into(), AgentState::Idle)],
             alerts: 0,
             message: None,

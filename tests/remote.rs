@@ -103,8 +103,7 @@ fn a_remote_pane_shows_its_output_here_and_takes_keys_from_here() {
     let near = Session::start(fake_ssh(bin.path(), &far.sock));
 
     assert!(near.run(&["connect", "farhost"]).status.success());
-    let panes = near.wait_for(&["list-windows"], |w| w.contains("farhost"));
-    assert!(panes.lines().count() == 2, "{panes}");
+    near.wait_for(&["list-windows"], |w| w.lines().count() == 2);
     let id = near
         .out(&["list-panes", "-a", "-F", "#{window} #{id}"])
         .lines()
@@ -136,6 +135,6 @@ fn a_remote_pane_shows_its_output_here_and_takes_keys_from_here() {
 
     // Letting go leaves the pane running over there.
     assert!(near.run(&["disconnect", "farhost"]).status.success());
-    near.wait_for(&["list-windows"], |w| !w.contains("farhost"));
+    near.wait_for(&["list-windows"], |w| w.lines().count() == 1);
     assert!(far.out(&["list-panes"]).contains("%1"));
 }

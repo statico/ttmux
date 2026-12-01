@@ -84,6 +84,11 @@ comfortable to use. ttmux has those defaults from the start.
 | Layout | tiling | tiling or free-floating, drag and drop |
 | Agents | — | a per-pane busy, needs-you, or done mark |
 
+### Why is it called ttmux?
+
+It is like tmux, but super cool and super fast, like the
+[Isle of Man TT](https://en.wikipedia.org/wiki/Isle_of_Man_TT).
+
 ## Keys
 
 When you start ttmux for the first time, it asks which keymap you want:
@@ -228,8 +233,8 @@ The scrollback comes back as plain text, and inline images are lost.
 
 <kbd>ctrl+t</kbd> <kbd>g</kbd> asks for a host name and shows the tabs of the
 ttmux session running on that host next to your own, over ssh. Keys, splits,
-and closes go to the remote panes. If the link drops, the tabs are marked
-offline and ttmux reconnects. Both hosts need this version, and ssh must log
+and closes go to the remote panes. If the link drops, their names are struck
+through and ttmux reconnects. Both hosts need this version, and ssh must log
 in without a prompt. `ttmux connect HOST` and `ttmux disconnect HOST` do the
 same from a script.
 

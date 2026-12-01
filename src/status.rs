@@ -26,6 +26,8 @@ pub struct Ctx<'a> {
     pub zoomed: bool,
     /// (name, active)
     pub tabs: &'a [(String, bool)],
+    /// Tabs to strike through: a remote host's, while its link is down.
+    pub offline: &'a [bool],
     pub panes: &'a [(String, AgentState)],
     pub alerts: usize,
     pub message: Option<&'a str>,
@@ -429,6 +431,11 @@ fn widget(name: &str, cfg: &StatusBar, ctx: &Ctx, base: Style) -> Vec<Span> {
                 } else {
                     base
                 };
+                let style = if ctx.offline.get(i) == Some(&true) {
+                    style.add_modifier(Modifier::CROSSED_OUT)
+                } else {
+                    style
+                };
                 Span {
                     text: format!(" {name} "),
                     style,
@@ -819,6 +826,7 @@ mod tests {
             mode: "tiling",
             zoomed: false,
             tabs,
+            offline: &[],
             panes,
             alerts: 0,
             message: None,
