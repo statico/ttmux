@@ -16,8 +16,8 @@ Only the newest release gets fixes. There is no backport branch.
 
 | Version | Supported |
 |---|---|
-| 1.0.x | Yes |
-| 0.x | No |
+| 1.2.x | Yes |
+| 1.1.x and older | No |
 
 ## Report a vulnerability
 

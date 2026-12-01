@@ -13,8 +13,9 @@
 <p align="center"><picture><source srcset="docs/demo.avif" type="image/avif"><img alt="ttmux demo" src="docs/demo-poster.png" width="700"></picture></p>
 
 ttmux runs many terminals in one window, like tmux or screen. It adds
-floating panes, real mouse support, curved borders, and a settings screen
-that you open inside the app.
+floating panes, real mouse support, curved borders, a settings screen that
+you open inside the app, and the windows of other hosts as tabs in your own
+session.
 
 ## Install
 
@@ -83,6 +84,7 @@ comfortable to use. ttmux has those defaults from the start.
 | Help with keys | a list behind the prefix and `?` | a which-key popup and a command palette |
 | Layout | tiling | tiling or free-floating, drag and drop |
 | Agents | — | a per-pane busy, needs-you, or done mark |
+| Other hosts | ssh in a pane, and a second tmux inside it with its own prefix | their windows as tabs next to yours, over ssh, with no open port |
 
 ### Why is it called ttmux?
 
@@ -234,9 +236,10 @@ The scrollback comes back as plain text, and inline images are lost.
 <kbd>ctrl+t</kbd> <kbd>g</kbd> asks for a host name and shows the tabs of the
 ttmux session running on that host next to your own, over ssh. Keys, splits,
 and closes go to the remote panes. If the link drops, their names are struck
-through and ttmux reconnects. Both hosts need this version, and ssh must log
-in without a prompt. `ttmux connect HOST` and `ttmux disconnect HOST` do the
-same from a script.
+through and ttmux reconnects. Both hosts need ttmux 1.2.0 or later, the
+remote session must be named `main`, and ssh must log in without a
+prompt. `ttmux connect HOST` and `ttmux disconnect HOST` do the same from a
+script.
 
 When a client attaches, new panes get its `SSH_AUTH_SOCK`, `DISPLAY`, and the
 other variables in `general.update-environment`. If the client does not have

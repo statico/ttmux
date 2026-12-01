@@ -279,6 +279,17 @@ pty master over `SCM_RIGHTS`. It renames its socket over the old one and
 says so. Then the old server calls `_exit`, so no destructor kills a shell.
 If a step fails before the rename, the old server keeps the session.
 
+## src/remote.rs
+`ttmux connect HOST`. A `Link` thread runs `ssh HOST ttmux proxy` and
+reconnects with backoff. The proxy relays stdio to the session socket that
+is already there, after a sentinel line so rc-file noise is skipped. It
+sends `Mirror`, and that server sends a `Tree` of its tabs and the
+`PaneOutput` of each pane. A remote pane is a normal `Pane` whose
+`RemoteMaster` reads from a socketpair that the link writes into, and
+whose input and resizes go back as `PaneInput` and `PaneResize`. Splits
+and closes go as scripted commands. The app shows the tabs struck through
+while the link is down.
+
 ## src/mac.rs
 A report only. macOS ties the keychain and permission prompts to the audit
 session and the responsible process of the server. Both come from the
@@ -346,8 +357,11 @@ pub const PROTOCOL: u32;   // part of the socket path, so a new binary starts
                            // its own server and old clients keep the old one
 pub const MAX_FRAME: u32;  // a declared length is never allocated blindly
 pub struct WireCell { pub x: u16, pub y: u16, pub symbol: String, pub style: Style }
-pub enum ClientMsg { Hello { proto, cols, rows, term }, Input(crossterm::event::Event), Detach, KillServer }
-pub enum ServerMsg { Welcome { proto, version }, Draw(Vec<WireCell>), Clear, Cursor(Option<(u16,u16)>), Passthrough(Vec<u8>), Bye(String), Error(String) }
+pub enum ClientMsg { Hello { proto, cols, rows, term }, Input(crossterm::event::Event), Detach, KillServer,
+                     Mirror { proto }, PaneInput { pane, bytes }, PaneResize { pane, cols, rows } }
+pub enum ServerMsg { Welcome { proto, version }, Draw(Vec<WireCell>), Clear, Cursor(Option<(u16,u16)>), Passthrough(Vec<u8>), Bye(String), Error(String),
+                     Tree(Tree), PaneOutput { pane, bytes } }
+pub type Tree = Vec<(String, Vec<(PaneId, u16, u16)>)>;  // tab label, panes and sizes
 
 pub fn write_msg<W: Write, T: Serialize>(w: &mut W, msg: &T) -> io::Result<()>;
 /// `Ok(None)` only at a clean frame boundary, so the caller can tell
