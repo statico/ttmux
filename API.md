@@ -601,7 +601,7 @@ Give the flags before the key, so a binding's value can hold flags of its
 own.
 
 ```
-ttmux set-option appearance.border_style divider
+ttmux set-option appearance.border-style divider
 ttmux set-option appearance.gap 1
 ttmux set-option 'keys.ctrl+t g' toggle-zoom
 ttmux set-option -p -t %3 @slot 3
