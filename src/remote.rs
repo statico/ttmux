@@ -287,6 +287,9 @@ fn run(
     }
     let mut panes: HashMap<PaneId, (UnixStream, Arc<AtomicBool>)> = HashMap::new();
     let mut backoff = Duration::from_secs(1);
+    // Once the link has worked, nothing is fatal: the far side going away
+    // for a restart or an upgrade, or ssh failing for a while, is a drop.
+    let mut ever = false;
     let fatal = loop {
         if stop.load(Ordering::SeqCst) {
             break None;
@@ -299,6 +302,8 @@ fn run(
             panes: &mut panes,
         };
         let (why, fatal, got_tree) = s.run(&ssh, &stdin);
+        ever |= got_tree;
+        let fatal = fatal && !ever;
         up.store(false, Ordering::Relaxed);
         if let Some(p) = ssh.lock().unwrap().take().as_mut() {
             let _ = p.kill();

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A `connect` link that has worked no longer gives up. Before, if the
+  session on the far host stopped (for example for an upgrade) or ssh
+  failed once, its tabs went away. Now they stay struck through and ttmux
+  keeps trying.
 - Connects, drops and retries go in the session log, with the time.
 - New `general.debug` setting. Turn it on in the settings screen or with
   `ttmux set-option general.debug true` to log what ssh says and each list

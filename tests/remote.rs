@@ -138,3 +138,32 @@ fn a_remote_pane_shows_its_output_here_and_takes_keys_from_here() {
     near.wait_for(&["list-windows"], |w| w.lines().count() == 1);
     assert!(far.out(&["list-panes"]).contains("%1"));
 }
+
+#[test]
+fn a_link_that_worked_keeps_trying_when_the_far_session_goes_away() {
+    let path = std::env::var("PATH").unwrap();
+    let far = Session::start(path);
+    let bin = tempfile::tempdir().unwrap();
+    let near = Session::start(fake_ssh(bin.path(), &far.sock));
+
+    assert!(near.run(&["connect", "farhost"]).status.success());
+    near.wait_for(&["list-windows"], |w| w.lines().count() == 2);
+    drop(far);
+
+    // The drop, then a retry that finds nothing there: still a drop, not the
+    // end, so the tab stays (struck through) for when it comes back.
+    let log = near.sock.with_extension("log");
+    let deadline = Instant::now() + TIMEOUT;
+    while std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .matches("farhost: ")
+        .count()
+        < 3
+    {
+        assert!(Instant::now() < deadline, "no retries in the log");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let log = std::fs::read_to_string(&log).unwrap();
+    assert!(!log.contains("giving up"), "{log}");
+    assert_eq!(near.out(&["list-windows"]).lines().count(), 2);
+}
