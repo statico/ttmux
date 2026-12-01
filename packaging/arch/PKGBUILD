@@ -1,6 +1,6 @@
 # Maintainer: Ian Langworth <https://github.com/statico>
 pkgname=ttmux
-pkgver=1.2.0
+pkgver=1.2.1
 pkgrel=1
 pkgdesc='A modern terminal multiplexer: tiling + free-floating panes, mouse, curved borders, in-UI config'
 arch=('x86_64' 'aarch64')
@@ -10,7 +10,7 @@ depends=('glibc' 'libgcc')
 makedepends=('cargo')
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-sha256sums=('f9a2a7555e697e387d83d7d63e543ae8ca76ae305a964453d684aa5114d1363a')
+sha256sums=('a15b660e494b7b928bedc834073dd2d07c53a3eb17300f3d345512112bc1debd')
 
 prepare() {
   cd "$pkgname-$pkgver"
