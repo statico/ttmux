@@ -109,6 +109,7 @@ or `general.keys-preset`. To change one key, add it under `[keys]`.
 | Break the pane into a tab | `!` | `!` | |
 | Join the pane into a tab | `@` | | |
 | Rename the tab, the pane | `A`, `a` | `,`, `.` | `A`, `.` |
+| Show another host's tabs | `g` | `g` | `g` |
 | Scroll back, or copy mode | `[` or `esc` | `[` | `esc` |
 | Paste what copy mode copied | `]` | `]` | `]` |
 | Close the pane | `x` or `q` | `x` | `K` |
@@ -224,6 +225,13 @@ screens stay. Add `-t work` for a named session. Use it for two things:
   `ttmux doctor` tells you if a session has this problem.
 
 The scrollback comes back as plain text, and inline images are lost.
+
+<kbd>ctrl+t</kbd> <kbd>g</kbd> asks for a host name and shows the tabs of the
+ttmux session running on that host next to your own, over ssh. Keys, splits,
+and closes go to the remote panes. If the link drops, the tabs are marked
+offline and ttmux reconnects. Both hosts need this version, and ssh must log
+in without a prompt. `ttmux connect HOST` and `ttmux disconnect HOST` do the
+same from a script.
 
 When a client attaches, new panes get its `SSH_AUTH_SOCK`, `DISPLAY`, and the
 other variables in `general.update-environment`. If the client does not have

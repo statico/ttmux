@@ -276,8 +276,8 @@ fn paint_loop(sock: &mut UnixStream) -> Result<()> {
                 paint_underlines(&mut io::stdout(), &cells)?;
                 Backend::flush(&mut back)?;
             }
-            // Only ever sent to another server, mid-handover.
-            ServerMsg::Handover(_) => {}
+            // Only ever sent to another server, mid-handover or to a mirror.
+            ServerMsg::Handover(_) | ServerMsg::Tree(_) | ServerMsg::PaneOutput { .. } => {}
             ServerMsg::Clear => back.clear()?,
             ServerMsg::Cursor(pos) => {
                 let mut out = io::stdout();

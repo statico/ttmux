@@ -138,6 +138,8 @@ fn run() -> Result<ExitCode> {
             let name = target(&rest, &["-t", "-s"])?.unwrap_or_else(default_session);
             ttmux::migrate::upgrade(&name)?;
         }
+        // Hidden: what `connect` runs on the far side of ssh.
+        "proxy" => ttmux::remote::proxy()?,
         "kill-server" => {
             for (name, path) in ttmux::proto::list_sessions() {
                 if ttmux::proto::is_live(&path) {

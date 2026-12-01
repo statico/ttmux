@@ -79,6 +79,8 @@ pub enum Action {
     /// Back to the tab you were on before this one (tmux's `last-window`).
     LastTab,
     RenameTab,
+    /// Ask for a host and show the tabs of the ttmux session running there.
+    Connect,
     /// Move this tab one place left or right in the tab bar.
     MoveTab(Dir),
     /// Name the focused pane. A name set here outlives anything the program
@@ -146,6 +148,7 @@ impl fmt::Display for Action {
             SelectTab(i) => write!(f, "select-tab {i}"),
             LastTab => write!(f, "last-tab"),
             RenameTab => write!(f, "rename-tab"),
+            Connect => write!(f, "connect"),
             MoveTab(d) => write!(f, "move-tab {}", d.as_str()),
             RenamePane => write!(f, "rename-pane"),
             ScrollUp(n) => write!(f, "scroll-up {n}"),
@@ -214,6 +217,7 @@ impl FromStr for Action {
             "select-tab" => SelectTab(arg.and_then(|a| a.parse().ok()).unwrap_or(1)),
             "last-tab" => LastTab,
             "rename-tab" => RenameTab,
+            "connect" => Connect,
             "move-tab" => MoveTab(dir()?),
             "rename-pane" => RenamePane,
             "scroll-up" => ScrollUp(num(1) as usize),
@@ -274,6 +278,7 @@ pub const ALL_ACTIONS: &[Action] = &[
     Action::PrevTab,
     Action::LastTab,
     Action::RenameTab,
+    Action::Connect,
     Action::MoveTab(Dir::Left),
     Action::MoveTab(Dir::Right),
     Action::RenamePane,

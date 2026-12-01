@@ -1,0 +1,141 @@
+//! `connect`: a second session's panes shown in the first, end to end.
+//!
+//! "ssh" here is a script that runs the remote command against the other
+//! session's socket, so everything but the network is the real thing:
+//! `ttmux proxy`, the mirror on the far server, and the link here.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use tempfile::TempDir;
+use ttmux::proto::{self, ClientMsg, ServerMsg};
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+struct Session {
+    _dir: TempDir,
+    sock: PathBuf,
+    path: String,
+}
+
+impl Session {
+    fn start(path: String) -> Session {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session {
+            sock: dir.path().join("s.sock"),
+            path,
+            _dir: dir,
+        };
+        assert!(s.run(&["new", "-d", "-s", "test"]).status.success());
+        let deadline = Instant::now() + TIMEOUT;
+        while !proto::is_live(&s.sock) {
+            assert!(Instant::now() < deadline, "server did not come up");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        s
+    }
+
+    fn run(&self, args: &[&str]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_ttmux"))
+            .args(args)
+            .env("TTMUX_SOCKET", &self.sock)
+            .env("TTMUX_CONFIG", self.sock.with_extension("toml"))
+            .env("TTMUX_LOG", self.sock.with_extension("log"))
+            .env("PATH", &self.path)
+            .env_remove("TTMUX")
+            .output()
+            .unwrap()
+    }
+
+    fn out(&self, args: &[&str]) -> String {
+        String::from_utf8_lossy(&self.run(args).stdout).to_string()
+    }
+
+    #[track_caller]
+    fn wait_for(&self, args: &[&str], want: impl Fn(&str) -> bool) -> String {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let got = self.out(args);
+            if want(&got) {
+                return got;
+            }
+            assert!(Instant::now() < deadline, "gave up on {args:?}: {got}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let Ok(mut sock) = std::os::unix::net::UnixStream::connect(&self.sock) else {
+            return;
+        };
+        let _ = sock.set_read_timeout(Some(TIMEOUT));
+        let _ = proto::write_msg(&mut sock, &ClientMsg::KillServer);
+        while let Ok(Some(_)) = proto::read_msg::<_, ServerMsg>(&mut sock) {}
+    }
+}
+
+/// A directory holding `ssh`, which runs its last argument with `sh` against
+/// `remote`'s socket, and `ttmux`, this build.
+fn fake_ssh(dir: &Path, remote: &Path) -> String {
+    let ssh = dir.join("ssh");
+    std::fs::write(
+        &ssh,
+        format!(
+            "#!/bin/sh\nfor a; do last=$a; done\nTTMUX_SOCKET='{}' exec sh -c \"$last\"\n",
+            remote.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ttmux"), dir.join("ttmux")).unwrap();
+    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap())
+}
+
+#[test]
+fn a_remote_pane_shows_its_output_here_and_takes_keys_from_here() {
+    let path = std::env::var("PATH").unwrap();
+    let far = Session::start(path);
+    let bin = tempfile::tempdir().unwrap();
+    let near = Session::start(fake_ssh(bin.path(), &far.sock));
+
+    assert!(near.run(&["connect", "farhost"]).status.success());
+    let panes = near.wait_for(&["list-windows"], |w| w.contains("farhost"));
+    assert!(panes.lines().count() == 2, "{panes}");
+    let id = near
+        .out(&["list-panes", "-a", "-F", "#{window} #{id}"])
+        .lines()
+        .find_map(|l| l.strip_prefix("2 ").map(str::to_string))
+        .expect("no pane in the remote window");
+
+    // Keys typed here run over there, and what it prints comes back.
+    assert!(near
+        .run(&["send-keys", "-t", &id, "echo hi-$((6*7))", "Enter"])
+        .status
+        .success());
+    far.wait_for(&["capture-pane"], |s| s.contains("hi-42"));
+    near.wait_for(&["capture-pane", "-t", &id], |s| s.contains("hi-42"));
+
+    // A split here is a split there, and so is a close.
+    assert!(near.run(&["split-window", "-t", &id]).status.success());
+    far.wait_for(&["list-panes"], |p| p.lines().count() == 2);
+    let panes = near.wait_for(&["list-panes", "-a", "-F", "#{window} #{id}"], |p| {
+        p.lines().filter(|l| l.starts_with("2 ")).count() == 2
+    });
+    let new = panes
+        .lines()
+        .filter_map(|l| l.strip_prefix("2 "))
+        .find(|p| *p != id)
+        .unwrap()
+        .to_string();
+    assert!(near.run(&["kill-pane", "-t", &new]).status.success());
+    far.wait_for(&["list-panes"], |p| p.lines().count() == 1);
+
+    // Letting go leaves the pane running over there.
+    assert!(near.run(&["disconnect", "farhost"]).status.success());
+    near.wait_for(&["list-windows"], |w| !w.contains("farhost"));
+    assert!(far.out(&["list-panes"]).contains("%1"));
+}

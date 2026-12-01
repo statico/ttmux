@@ -1,9 +1,10 @@
 //! The application: terminal setup, the event loop, and action dispatch.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::{SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -29,7 +30,9 @@ use crate::input::{encode_key, encode_mouse, Keys, Resolution};
 use crate::layout::{Layout, Mode, PaneId, Preset, Rect};
 use crate::line_edit::LineEdit;
 use crate::migrate::{PaneSnap, Snapshot, TabSnap};
+use crate::proto::{ServerMsg, Tree};
 use crate::pty::Pane;
+use crate::remote::{Link, LinkEvent};
 use crate::render;
 use crate::script::{Cmd, Win};
 use crate::settings_ui::{Outcome, Settings};
@@ -95,6 +98,61 @@ pub trait Host {
     fn handovers(&mut self) -> Vec<Handover> {
         Vec::new()
     }
+    /// Sessions on other hosts mirroring this one. See [`crate::remote`].
+    fn mirrors(&mut self) -> Vec<MirrorEvent> {
+        Vec::new()
+    }
+}
+
+/// What `ttmux proxy` on behalf of another host's session asks of this one.
+pub enum MirrorEvent {
+    Open(u64, SyncSender<ServerMsg>),
+    Close(u64),
+    Input(PaneId, Vec<u8>),
+    Resize(PaneId, u16, u16),
+}
+
+/// Another host's session showing this one's panes.
+struct Mirror {
+    id: u64,
+    tx: SyncSender<ServerMsg>,
+    /// The tree it was last sent, and the panes it has had a replay of.
+    tree: Tree,
+    sent: HashSet<PaneId>,
+}
+
+/// One mirror's share of a pass: new output, then a new tree if the tabs
+/// changed, then a replay of each pane it has not seen.
+fn feed(
+    m: &mut Mirror,
+    tree: &Tree,
+    out: &[(PaneId, Vec<u8>)],
+    replays: &HashMap<PaneId, Vec<u8>>,
+) -> Result<(), TrySendError<ServerMsg>> {
+    for (id, bytes) in out {
+        if m.sent.contains(id) {
+            m.tx.try_send(ServerMsg::PaneOutput {
+                pane: *id,
+                bytes: bytes.clone(),
+            })?;
+        }
+    }
+    if m.tree != *tree {
+        m.tx.try_send(ServerMsg::Tree(tree.clone()))?;
+        m.tree = tree.clone();
+        m.sent
+            .retain(|id| tree.iter().any(|(_, ps)| ps.iter().any(|p| p.0 == *id)));
+    }
+    for (id, bytes) in replays {
+        if !m.sent.contains(id) {
+            m.tx.try_send(ServerMsg::PaneOutput {
+                pane: *id,
+                bytes: bytes.clone(),
+            })?;
+            m.sent.insert(*id);
+        }
+    }
+    Ok(())
 }
 
 /// One `ttmux upgrade` waiting for the session to be packed up.
@@ -278,6 +336,8 @@ enum Rename {
     /// Not a rename: the number of the tab to move this pane into. It shares
     /// the prompt because the prompt is just "ask for one line".
     JoinTo(PaneId),
+    /// Not a rename either: a host to show the panes of. See `connect`.
+    Connect,
 }
 
 pub struct App {
@@ -329,6 +389,13 @@ pub struct App {
     paste_buffer: String,
     /// When an agent last rang the outer terminal's bell.
     last_ring: Option<Instant>,
+    /// Sessions on other hosts showing this one, and the panes they have
+    /// sized: those follow the mirror, not this session's layout.
+    mirrors: Vec<Mirror>,
+    pinned: HashSet<PaneId>,
+    /// Hosts whose panes are shown here, each with its pane ids there
+    /// mapped to the ones here.
+    links: Vec<(Link, HashMap<PaneId, PaneId>)>,
     /// Set by the `quit` action: tear the session down, panes included.
     pub quit: bool,
     /// Set by the `detach` action: end this view only, panes keep running.
@@ -453,6 +520,9 @@ impl App {
             copy: None,
             paste_buffer: String::new(),
             last_ring: None,
+            mirrors: vec![],
+            pinned: HashSet::new(),
+            links: vec![],
             quit: false,
             detached: false,
         };
@@ -577,6 +647,9 @@ impl App {
     fn sync_sizes(&mut self) {
         let geo = self.tabs[self.tab].layout.geometry();
         for (id, outer) in geo {
+            if self.pinned.contains(&id) {
+                continue;
+            }
             let r = self.inner(id, outer);
             if let Some(slot) = self.slots.get_mut(&id) {
                 let (cols, rows) = (r.w.max(1), r.h.max(1));
@@ -665,7 +738,9 @@ impl App {
             // any layout entry with no pane behind it. Its pid is no use
             // either -- the kernel is free to hand that number to someone
             // else the moment it is reaped.
-            if slot.pane.is_dead() {
+            // ponytail: a remote pane has no pty to pass on, and the link
+            // does not survive an upgrade; `connect` again afterwards.
+            if slot.pane.is_dead() || slot.pane.remote.is_some() {
                 continue;
             }
             // Any other failure ends the handover. Dropping the pane from the
@@ -809,6 +884,25 @@ impl App {
     /// Split the focused pane. `None` when there was no room, which a key
     /// press notes and a script reports as an error.
     fn split(&mut self, dir: Dir, command: Option<&str>) -> Result<Option<PaneId>> {
+        // A remote pane splits over there; the new pane comes back in the
+        // next tree and lands next to it.
+        if let Some(r) = self
+            .slots
+            .get(&self.focus())
+            .and_then(|s| s.pane.remote.clone())
+        {
+            let mut argv = vec!["split-window", "-t"];
+            let t = r.target();
+            argv.push(&t);
+            if matches!(dir, Dir::Left | Dir::Right) {
+                argv.push("-h");
+            }
+            if let Some(c) = command {
+                argv.push(c);
+            }
+            r.command(&argv);
+            return Ok(None);
+        }
         let cwd = self.focused_cwd();
         let near = self.focus();
         let id = self.spawn_pane(cwd, command)?;
@@ -829,6 +923,7 @@ impl App {
 
     fn close_pane(&mut self, id: PaneId) {
         if let Some(mut slot) = self.slots.remove(&id) {
+            close_remote(&slot.pane);
             slot.pane.kill();
         }
         // `slots` is global but layouts are per tab: a pane that exits in a
@@ -907,6 +1002,7 @@ impl App {
         }
         for id in self.tabs[i].layout.ids() {
             if let Some(mut slot) = self.slots.remove(&id) {
+                close_remote(&slot.pane);
                 slot.pane.kill();
             }
         }
@@ -944,6 +1040,238 @@ impl App {
 
     fn note(&mut self, msg: impl Into<String>) {
         self.message = Some((msg.into(), Instant::now()));
+    }
+
+    // ----------------------------------------------------------- remote
+
+    /// Show the panes of the session on `host`. See [`crate::remote`].
+    fn connect(&mut self, host: &str) -> Result<()> {
+        if self.links.iter().any(|(l, _)| l.host == host) {
+            bail!("already connected to {host}");
+        }
+        self.links.push((Link::connect(host)?, HashMap::new()));
+        self.note(format!("connecting to {host}"));
+        Ok(())
+    }
+
+    /// Stop showing `host`. Its panes go from here; over there they run on.
+    fn disconnect(&mut self, host: &str) -> Result<()> {
+        let i = self
+            .links
+            .iter()
+            .position(|(l, _)| l.host == host)
+            .with_context(|| format!("not connected to {host}"))?;
+        // The link thread marks every pane dead on its way out, and `reap`
+        // takes them.
+        self.links.remove(i);
+        Ok(())
+    }
+
+    /// What the links have heard. True if anything changed.
+    fn poll_links(&mut self) -> bool {
+        let mut changed = false;
+        let mut i = 0;
+        while i < self.links.len() {
+            let evs: Vec<LinkEvent> = self.links[i].0.events.try_iter().collect();
+            let mut fatal = false;
+            for ev in evs {
+                changed = true;
+                match ev {
+                    LinkEvent::Down(why) => self.note(why),
+                    LinkEvent::Fatal(why) => {
+                        self.note(why);
+                        fatal = true;
+                    }
+                    LinkEvent::Tree(tabs, new) => self.on_tree(i, tabs, new),
+                }
+            }
+            if fatal {
+                self.links.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        changed
+    }
+
+    /// Build the panes a link has just heard of and put every one in the
+    /// tab that holds its remote tab-mates, or a new tab.
+    fn on_tree(
+        &mut self,
+        i: usize,
+        tabs: Vec<(String, Vec<PaneId>)>,
+        new: Vec<crate::remote::NewPane>,
+    ) {
+        let host = self.links[i].0.host.clone();
+        for np in new {
+            let id = self.next_id;
+            self.next_id += 1;
+            let rid = np.id;
+            match Pane::remote(id, np, self.cfg.general.scrollback) {
+                Ok(pane) => {
+                    self.slots.insert(
+                        id,
+                        Slot {
+                            pane,
+                            watcher: Watcher::new(),
+                            state: AgentState::Idle,
+                            images: vec![],
+                        },
+                    );
+                    self.links[i].1.insert(rid, id);
+                }
+                Err(e) => self.note(format!("{host}: {e:#}")),
+            }
+        }
+        let slots = &self.slots;
+        self.links[i].1.retain(|_, id| slots.contains_key(id));
+        let map = self.links[i].1.clone();
+        for (label, rids) in tabs {
+            let ids: Vec<PaneId> = rids.iter().filter_map(|r| map.get(r).copied()).collect();
+            let Some(&first) = ids.first() else {
+                continue;
+            };
+            let ti = match self
+                .tabs
+                .iter()
+                .position(|t| ids.iter().any(|id| t.layout.ids().contains(id)))
+            {
+                Some(ti) => ti,
+                None => {
+                    let mut layout = Layout::new(self.body());
+                    if self.cfg.general.free_mode {
+                        layout.set_mode(Mode::Free);
+                    }
+                    layout.insert(first, None, None);
+                    self.tabs.push(Tab {
+                        name: String::new(),
+                        layout,
+                        focus: first,
+                        last: None,
+                        renamed: true,
+                    });
+                    self.tabs.len() - 1
+                }
+            };
+            self.tabs[ti].name = format!("{host} {label}");
+            for id in ids {
+                if !self.tabs.iter().any(|t| t.layout.ids().contains(&id)) {
+                    let near = self.tabs[ti].focus;
+                    // ponytail: the local layout is this side's own; the
+                    // remote split's direction and ratio are not carried.
+                    self.tabs[ti].layout.insert(id, Some(near), None);
+                }
+            }
+        }
+        // A fresh connection is a fresh mirror there, which has not heard
+        // what size anything is here.
+        for id in map.values() {
+            if let Some(s) = self.slots.get(id) {
+                if let Some(r) = &s.pane.remote {
+                    r.resize(s.pane.cols, s.pane.rows);
+                }
+            }
+        }
+        self.sync_sizes();
+    }
+
+    fn on_mirror(&mut self, ev: MirrorEvent) {
+        match ev {
+            MirrorEvent::Open(id, tx) => self.mirrors.push(Mirror {
+                id,
+                tx,
+                tree: vec![],
+                sent: HashSet::new(),
+            }),
+            MirrorEvent::Close(id) => {
+                self.mirrors.retain(|m| m.id != id);
+                if self.mirrors.is_empty() {
+                    // ponytail: one set of pins for every mirror; per-mirror
+                    // pins if two hosts ever mirror one session at once.
+                    self.pinned.clear();
+                    for s in self.slots.values_mut() {
+                        s.pane.tap = false;
+                        s.pane.tapped.clear();
+                    }
+                    self.relayout();
+                }
+            }
+            MirrorEvent::Input(id, bytes) => {
+                if let Some(s) = self.slots.get_mut(&id) {
+                    if s.pane.remote.is_none() {
+                        s.pane.send(&bytes);
+                    }
+                }
+            }
+            MirrorEvent::Resize(id, cols, rows) => {
+                if let Some(s) = self.slots.get_mut(&id) {
+                    if s.pane.remote.is_none() {
+                        self.pinned.insert(id);
+                        s.pane.resize(cols, rows);
+                        s.images.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Send every mirror what changed since the last pass.
+    fn feed_mirrors(&mut self) {
+        if self.mirrors.is_empty() {
+            return;
+        }
+        // Panes that are themselves remote are left out, so two hosts that
+        // connect to each other do not echo forever.
+        let mut tree: Tree = vec![];
+        for (i, t) in self.tabs.iter().enumerate() {
+            let panes: Vec<_> = t
+                .layout
+                .ids()
+                .into_iter()
+                .filter_map(|id| {
+                    let p = &self.slots.get(&id)?.pane;
+                    p.remote.is_none().then_some((id, p.cols, p.rows))
+                })
+                .collect();
+            if !panes.is_empty() {
+                tree.push((self.tab_label(i, t), panes));
+            }
+        }
+        let mut out = vec![];
+        for (id, s) in self.slots.iter_mut() {
+            if s.pane.remote.is_none() {
+                s.pane.tap = true;
+                if !s.pane.tapped.is_empty() {
+                    out.push((*id, std::mem::take(&mut s.pane.tapped)));
+                }
+            }
+        }
+        let mut replays = HashMap::new();
+        for (_, ps) in &tree {
+            for &(id, ..) in ps {
+                if self.mirrors.iter().any(|m| !m.sent.contains(&id)) {
+                    if let Some(s) = self.slots.get_mut(&id) {
+                        // Reset first: a replay can land on a pane that has
+                        // already drawn, after a reconnect or a full queue.
+                        let mut bytes = b"\x1bc".to_vec();
+                        bytes.extend(s.pane.replay());
+                        replays.insert(id, bytes);
+                    }
+                }
+            }
+        }
+        self.mirrors
+            .retain_mut(|m| match feed(m, &tree, &out, &replays) {
+                Ok(()) => true,
+                // ponytail: a mirror that falls behind loses what it missed
+                // and gets every pane replayed, rather than a queue per pane.
+                Err(TrySendError::Full(_)) => {
+                    m.tree.clear();
+                    m.sent.clear();
+                    true
+                }
+                Err(TrySendError::Disconnected(_)) => false,
+            });
     }
 
     /// Run one scripted command, from `ttmux send-keys` and friends. The
@@ -1029,6 +1357,10 @@ impl App {
                 // trip through list-panes.
                 match new? {
                     Some(new) => Ok(format!("%{new}")),
+                    // Split over there; its id there means nothing here.
+                    None if self.slots.get(&id).is_some_and(|s| s.pane.remote.is_some()) => {
+                        Ok(String::new())
+                    }
                     None => bail!("no room to split %{id}"),
                 }
             }
@@ -1112,6 +1444,8 @@ impl App {
                 self.close_pane(id);
                 Ok(String::new())
             }
+            Cmd::Connect(host) => self.connect(&host).map(|()| String::new()),
+            Cmd::Disconnect(host) => self.disconnect(&host).map(|()| String::new()),
             Cmd::ListPanes { all, json, format } => Ok(self.list_panes(all, json, format)),
             Cmd::NewWindow {
                 name,
@@ -1693,6 +2027,13 @@ impl App {
                     self.select_tab(i);
                 }
             }
+            Connect => {
+                self.overlay = Overlay::Prompt {
+                    label: "Connect to host".into(),
+                    input: LineEdit::new(String::new()),
+                    target: Rename::Connect,
+                }
+            }
             RenameTab => {
                 self.overlay = Overlay::Prompt {
                     label: "Rename tab".into(),
@@ -2266,6 +2607,11 @@ impl App {
                         }
                         _ => self.note(format!("no tab {name}")),
                     },
+                    Rename::Connect => {
+                        if let Err(e) = self.connect(name.trim()) {
+                            self.note(format!("{e:#}"));
+                        }
+                    }
                 }
             }
             _ => {}
@@ -2649,6 +2995,11 @@ impl App {
                     .try_send(self.handover().map_err(|e| format!("{e:#}")));
             }
 
+            for ev in host.mirrors() {
+                self.on_mirror(ev);
+            }
+            dirty |= self.poll_links();
+
             let mut output = false;
             let ids: Vec<PaneId> = self.slots.keys().copied().collect();
             for id in ids {
@@ -2663,6 +3014,7 @@ impl App {
                     }
                 }
             }
+            self.feed_mirrors();
             self.tell_focus();
             if output {
                 dirty = true;
@@ -3095,6 +3447,15 @@ impl App {
     /// a split, that title belongs to a pane, and the tab keeps its number.
     /// A tab the user named keeps that name either way.
     fn tab_label(&self, i: usize, t: &Tab) -> String {
+        let offline = t.layout.ids().iter().any(|id| {
+            self.slots
+                .get(id)
+                .and_then(|s| s.pane.remote.as_ref())
+                .is_some_and(|r| !r.up())
+        });
+        if offline {
+            return format!("{} (offline)", t.name);
+        }
         if t.renamed {
             return t.name.clone();
         }
@@ -3110,6 +3471,16 @@ impl App {
             format!("{}", i + 1)
         } else {
             format!("{}:{}", i + 1, title)
+        }
+    }
+}
+
+/// Closing a remote pane on purpose closes it over there too. A dead one is
+/// gone there already, or this side has given up on the link.
+fn close_remote(pane: &Pane) {
+    if let Some(r) = &pane.remote {
+        if !pane.is_dead() {
+            r.command(&["kill-pane", "-t", &r.target()]);
         }
     }
 }

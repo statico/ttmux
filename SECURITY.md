@@ -75,6 +75,21 @@ no security email address. Do not open a public issue for a vulnerability.
 - The server parses a scripted command before it reaches the app thread. A
   parse error goes back to the script and never touches the session.
 
+### Remote sessions (`connect`)
+
+- `connect HOST` opens no port and no socket. It runs `ssh HOST ttmux
+  proxy`, and the proxy relays stdio to the control socket that is already
+  there. Anyone who can reach that socket can already run commands as you.
+- The host name is checked before ssh sees it: letters, digits and `.-_@:[]`
+  only, and it must not start with `-`. See CVE-2023-51385.
+- ssh runs with `-T -e none -a -x`, `BatchMode=yes`,
+  `ClearAllForwardings=yes`, `PermitLocalCommand=no` and `ControlMaster=no`.
+  It never prompts, forwards nothing, and does not share a master connection.
+- A remote pane never answers terminal queries here. The remote server
+  answers them.
+- Closing ttmux here never closes a remote pane. Only an explicit close or
+  `kill-pane` is sent over the link.
+
 ### Child processes and the pty
 
 - A pane runs the shell from `general.shell`, else `$SHELL`, else `/bin/sh`.

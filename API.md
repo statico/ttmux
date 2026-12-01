@@ -364,6 +364,40 @@ ttmux select-window -t logs
 ttmux select-window -n
 ```
 
+### connect
+
+```
+ttmux connect HOST
+```
+
+Show the windows of the ttmux session on another host, as if they were
+local. ttmux runs `ssh HOST ttmux proxy`, which talks to the session socket
+that is already there; no port is opened on either host. ssh runs with
+`BatchMode`, so the host must let you in without a prompt: run `ssh HOST`
+once by hand first if it asks for anything. The remote session is the one
+named `main`, and it needs this version of ttmux (`ttmux upgrade` it).
+
+The remote windows appear as tabs named after the host. Keys, splits and
+closes go to the remote panes. If the link drops, the tabs are marked
+offline and ttmux reconnects on its own. The key is `ctrl+t g`.
+
+```
+ttmux connect macmini
+ttmux connect me@build.local
+```
+
+### disconnect
+
+```
+ttmux disconnect HOST
+```
+
+Stop showing a host's windows. They keep running there.
+
+```
+ttmux disconnect macmini
+```
+
 ### rename-window
 
 ```

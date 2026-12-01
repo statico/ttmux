@@ -82,7 +82,29 @@ pub enum ClientMsg {
     Adopt,
     /// "I have it, and the socket is mine." The old server exits on this.
     Adopted,
+    /// "Stream me your panes." Sent by another host's ttmux through
+    /// `ttmux proxy`; the answer is `Welcome`, then `Tree` and `PaneOutput`
+    /// for as long as the connection lasts. See [`crate::remote`].
+    Mirror {
+        proto: u32,
+    },
+    /// Bytes for one pane's program, from a mirror.
+    PaneInput {
+        pane: crate::layout::PaneId,
+        #[serde(with = "text_bytes")]
+        bytes: Vec<u8>,
+    },
+    /// The size a mirror shows a pane at, which the pane takes.
+    PaneResize {
+        pane: crate::layout::PaneId,
+        cols: u16,
+        rows: u16,
+    },
 }
+
+/// A session's tabs as a mirror sees them: each tab's label and its panes,
+/// with their sizes.
+pub type Tree = Vec<(String, Vec<(crate::layout::PaneId, u16, u16)>)>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ServerMsg {
@@ -114,6 +136,16 @@ pub enum ServerMsg {
     /// A whole session as JSON, in answer to `Adopt`. The pty masters follow
     /// out of band, over `SCM_RIGHTS`.
     Handover(String),
+    /// For a mirror: every window's label and its panes with their sizes,
+    /// whenever any of that changes.
+    Tree(Tree),
+    /// For a mirror: what one pane's program printed. The first for each
+    /// pane is a replay of its screen and history.
+    PaneOutput {
+        pane: crate::layout::PaneId,
+        #[serde(with = "text_bytes")]
+        bytes: Vec<u8>,
+    },
 }
 
 // ------------------------------------------------------------------ framing
@@ -171,8 +203,12 @@ pub fn read_msg<R: Read, T: DeserializeOwned>(r: &mut R) -> io::Result<Option<T>
             format!("frame of {len} bytes exceeds cap"),
         ));
     }
-    let mut body = vec![0u8; len as usize];
-    if !read_full(r, &mut body)? {
+    // Grown as the bytes arrive rather than allocated up front: a peer on
+    // another host that announces a huge frame and sends nothing costs
+    // nothing.
+    let mut body = Vec::new();
+    r.take(u64::from(len)).read_to_end(&mut body)?;
+    if body.len() != len as usize {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "truncated frame",

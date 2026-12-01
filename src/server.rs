@@ -25,7 +25,7 @@ use ratatui::layout::{Position, Size};
 use ratatui::style::Style;
 use ratatui::Terminal;
 
-use crate::app::{App, Exit, Handover, Host, ScriptJob};
+use crate::app::{App, Exit, Handover, Host, MirrorEvent, ScriptJob};
 use crate::config::Config;
 use crate::layout::{PaneId, Rect};
 use crate::migrate;
@@ -91,6 +91,8 @@ struct Hub {
     env: Mutex<Option<Vec<(String, String)>>>,
     /// `ttmux upgrade` requests waiting on the app thread to pack up.
     handovers: Mutex<Vec<Handover>>,
+    /// Mirrors on other hosts coming, going, typing and resizing.
+    mirrors: Sender<MirrorEvent>,
 }
 
 /// Set while the panes are being handed to a new server. Then nothing here
@@ -298,6 +300,7 @@ struct ServerHost {
     hub: Arc<Hub>,
     rx: Receiver<(Option<u64>, Event)>,
     jobs: Receiver<ScriptJob>,
+    mirrors: Receiver<MirrorEvent>,
     /// The client behind the event `poll` last returned. The app checks for
     /// a detach right after handling each event, so this is who asked.
     from: Option<u64>,
@@ -344,6 +347,10 @@ impl Host for ServerHost {
 
     fn handovers(&mut self) -> Vec<Handover> {
         std::mem::take(&mut *self.hub.handovers.lock().unwrap())
+    }
+
+    fn mirrors(&mut self) -> Vec<MirrorEvent> {
+        self.mirrors.try_iter().collect()
     }
 }
 
@@ -419,6 +426,12 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
         // process is finished -- see `hand_over`.
         Ok(Some(ClientMsg::Adopt)) => {
             hand_over(&hub, &mut out);
+            return;
+        }
+        // `ttmux proxy` on behalf of a session on another host. See
+        // [`crate::remote`].
+        Ok(Some(ClientMsg::Mirror { proto: v })) => {
+            mirror(rd, out, &hub, v);
             return;
         }
         _ => return,
@@ -525,7 +538,10 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
             Ok(Some(ClientMsg::Hello { .. }))
             | Ok(Some(ClientMsg::Version))
             | Ok(Some(ClientMsg::Adopt))
-            | Ok(Some(ClientMsg::Adopted)) => {}
+            | Ok(Some(ClientMsg::Adopted))
+            | Ok(Some(ClientMsg::Mirror { .. }))
+            | Ok(Some(ClientMsg::PaneInput { .. }))
+            | Ok(Some(ClientMsg::PaneResize { .. })) => {}
             Ok(Some(ClientMsg::KillServer)) => {
                 hub.kill.store(true, Ordering::SeqCst);
                 park();
@@ -541,6 +557,59 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
         }
     }
     hub.drop_client(id);
+}
+
+/// Serve a session on another host: the app sends it the tab tree and every
+/// pane's output, and it sends keys, sizes and commands back. It is never a
+/// viewer, so it never sizes the session.
+fn mirror(mut rd: UnixStream, mut out: UnixStream, hub: &Hub, v: u32) {
+    if v != proto::PROTOCOL {
+        let why = format!(
+            "this side speaks protocol {v}, the other {}",
+            proto::PROTOCOL
+        );
+        let _ = proto::write_msg(&mut out, &ServerMsg::Error(why));
+        return;
+    }
+    let _ = rd.set_read_timeout(None);
+    let (tx, rx) = mpsc::sync_channel(QUEUE);
+    let id = {
+        let mut st = hub.state.lock().unwrap();
+        st.next_id += 1;
+        st.next_id - 1
+    };
+    if hub.mirrors.send(MirrorEvent::Open(id, tx)).is_err() {
+        return;
+    }
+    let writer = thread::spawn(move || {
+        for msg in rx {
+            if proto::write_msg(&mut out, &msg).is_err() {
+                break;
+            }
+        }
+        let _ = out.shutdown(std::net::Shutdown::Both);
+    });
+    loop {
+        let ev = match proto::read_msg::<_, ClientMsg>(&mut rd) {
+            Ok(Some(ClientMsg::PaneInput { pane, bytes })) => MirrorEvent::Input(pane, bytes),
+            Ok(Some(ClientMsg::PaneResize { pane, cols, rows })) => {
+                MirrorEvent::Resize(pane, cols.max(1), rows.max(1))
+            }
+            Ok(Some(ClientMsg::Command { argv, .. })) => {
+                run_command(hub, argv, None);
+                continue;
+            }
+            Ok(Some(_)) => continue,
+            Ok(None) | Err(_) => break,
+        };
+        if hub.mirrors.send(ev).is_err() {
+            break;
+        }
+    }
+    // The app drops its sender on this, which ends the writer.
+    let _ = hub.mirrors.send(MirrorEvent::Close(id));
+    let _ = rd.shutdown(std::net::Shutdown::Both);
+    hub.state.lock().unwrap().writers.push(writer);
 }
 
 /// Parse one scripted command and run it on the app thread, waiting for the
@@ -850,6 +919,7 @@ fn run(listener: UnixListener, adopt: Option<Adoption>) -> Result<()> {
     };
     let (tx, rx) = mpsc::channel();
     let (jobs_tx, jobs_rx) = mpsc::channel();
+    let (mirrors_tx, mirrors_rx) = mpsc::channel();
     let hub = Arc::new(Hub {
         state: Mutex::new(State {
             clients: vec![],
@@ -865,6 +935,7 @@ fn run(listener: UnixListener, adopt: Option<Adoption>) -> Result<()> {
         colours: Mutex::new(None),
         env: Mutex::new(None),
         handovers: Mutex::new(vec![]),
+        mirrors: mirrors_tx,
     });
 
     let area = Rect::new(0, 0, w, h);
@@ -880,6 +951,7 @@ fn run(listener: UnixListener, adopt: Option<Adoption>) -> Result<()> {
         hub: hub.clone(),
         rx,
         jobs: jobs_rx,
+        mirrors: mirrors_rx,
         from: None,
     };
     {
@@ -946,6 +1018,7 @@ mod tests {
             colours: Mutex::new(None),
             env: Mutex::new(None),
             handovers: Mutex::new(vec![]),
+            mirrors: mpsc::channel().0,
         };
         let (tx, rx) = mpsc::sync_channel(1);
         hub.state.lock().unwrap().clients.push(Client {

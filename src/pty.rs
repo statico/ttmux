@@ -399,6 +399,13 @@ pub struct Pane {
     disconnected: bool,
     /// Fallback title: the program's basename.
     name: String,
+    /// Set when this pane's program runs on another host. See
+    /// [`crate::remote`].
+    pub remote: Option<crate::remote::Remote>,
+    /// Keep a copy of every byte the program prints in `tapped`, for a
+    /// mirror on another host to replay.
+    pub tap: bool,
+    pub tapped: Vec<u8>,
 }
 
 impl Pane {
@@ -536,6 +543,9 @@ impl Pane {
             reaped: Cell::new(false),
             disconnected: false,
             name,
+            remote: None,
+            tap: false,
+            tapped: vec![],
         })
     }
 
@@ -577,6 +587,9 @@ impl Pane {
                 Err(_) => break,
                 Ok(chunk) => {
                     got += chunk.len();
+                    if self.tap {
+                        self.tapped.extend_from_slice(&chunk);
+                    }
                     for piece in self.scanner.feed(&chunk) {
                         match piece {
                             Piece::Plain(bytes) => {
@@ -591,7 +604,10 @@ impl Pane {
                                 if let Some(reply) =
                                     graphics::query_reply(&bytes, self.images_supported)
                                 {
-                                    self.send(&reply);
+                                    // A remote pane's own server answered.
+                                    if self.remote.is_none() {
+                                        self.send(&reply);
+                                    }
                                     continue;
                                 }
                                 if !graphics::is_safe(&bytes) {
@@ -616,7 +632,9 @@ impl Pane {
             return false;
         }
         let replies = std::mem::take(&mut self.parser.callbacks_mut().replies);
-        if !replies.is_empty() {
+        // A remote pane's program already had its answers from the server it
+        // runs under; a second set would arrive as typing.
+        if !replies.is_empty() && self.remote.is_none() {
             self.send(&replies);
         }
         let sink = self.parser.callbacks_mut();
@@ -1623,7 +1641,7 @@ impl Pane {
     /// The scrollback loses its formatting on the way through, which is the
     /// trade for it surviving at all: the alternative is a row-by-row dump of
     /// ten thousand lines of attributes.
-    fn replay(&mut self) -> Vec<u8> {
+    pub(crate) fn replay(&mut self) -> Vec<u8> {
         let mut out: Vec<u8> = vec![];
         let history = self.parser.screen().history();
         for line in &history {
@@ -1699,6 +1717,26 @@ impl Pane {
             out.extend_from_slice(format!("\x1b]2;{}\x07", sink.title).as_bytes());
         }
         out
+    }
+
+    /// A pane whose program runs on another host. See [`crate::remote`].
+    pub fn remote(
+        id: PaneId,
+        np: crate::remote::NewPane,
+        scrollback: usize,
+    ) -> anyhow::Result<Pane> {
+        let (cols, rows) = (np.cols.max(1), np.rows.max(1));
+        let parser = vt100::Parser::new_with_callbacks(rows, cols, scrollback, Sink::default());
+        let remote = np.master.remote().clone();
+        let mut pane = Pane::assemble(
+            id,
+            remote.host.clone(),
+            parser,
+            Box::new(np.master),
+            Box::new(np.child),
+        )?;
+        pane.remote = Some(remote);
+        Ok(pane)
     }
 
     /// Rebuild a pane around a pty master handed over by another server.

@@ -402,6 +402,22 @@ pub const COMMANDS: &[Spec] = &[
         examples: &["ttmux select-window -t 2", "ttmux select-window -n"],
     },
     Spec {
+        name: "connect",
+        group: "windows",
+        about: "show the windows of the ttmux session on another host, over ssh",
+        args: "HOST",
+        flags: &[],
+        examples: &["ttmux connect macmini", "ttmux connect me@build.local"],
+    },
+    Spec {
+        name: "disconnect",
+        group: "windows",
+        about: "stop showing a host's windows; they keep running there",
+        args: "HOST",
+        flags: &[],
+        examples: &["ttmux disconnect macmini"],
+    },
+    Spec {
         name: "rename-window",
         group: "windows",
         about: "name a window",
@@ -849,6 +865,8 @@ pub enum Cmd {
         name: String,
     },
     KillPane(Option<PaneId>),
+    Connect(String),
+    Disconnect(String),
     RespawnPane {
         target: Option<PaneId>,
         /// Kill the program if it still runs, rather than refuse.
@@ -1141,6 +1159,15 @@ pub fn parse(verb: &str, args: &[String]) -> Result<Cmd> {
                     Some(n) => Cmd::SelectWindow(n),
                     None => bail!("select-window needs -t N, -n, -p or -l"),
                 }
+            }
+        }
+        "connect" | "disconnect" => {
+            let host = a.joined();
+            crate::remote::check_host(&host)?;
+            if verb == "connect" {
+                Cmd::Connect(host)
+            } else {
+                Cmd::Disconnect(host)
             }
         }
         "rename-window" => {

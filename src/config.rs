@@ -725,6 +725,7 @@ pub fn preset_keys(p: KeysPreset) -> BTreeMap<String, String> {
             // even-horizontal is the nearest "make it all equal".
             ("ctrl+t =", "set-preset even-horizontal"),
             ("ctrl+t shift+a", "rename-tab"),
+            ("ctrl+t g", "connect"),
             ("ctrl+t a", "rename-pane"),
             ("ctrl+t [", "copy-mode"),
             ("ctrl+t ]", "paste-buffer"),
@@ -757,6 +758,7 @@ pub fn preset_keys(p: KeysPreset) -> BTreeMap<String, String> {
             ("ctrl+b p", "prev-tab"),
             ("ctrl+b &", "close-tab"),
             ("ctrl+b ,", "rename-tab"),
+            ("ctrl+b g", "connect"),
             ("ctrl+b .", "rename-pane"),
             ("ctrl+b !", "break-pane"),
             ("ctrl+b :", "command-line"),
@@ -777,6 +779,7 @@ pub fn preset_keys(p: KeysPreset) -> BTreeMap<String, String> {
             ("ctrl+a n", "next-tab"),
             ("ctrl+a p", "prev-tab"),
             ("ctrl+a shift+a", "rename-tab"),
+            ("ctrl+a g", "connect"),
             // screen's own `C-a a`, which a nested session or readline's
             // start-of-line needs.
             ("ctrl+a a", "send-prefix"),

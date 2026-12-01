@@ -15,6 +15,7 @@ pub mod migrate;
 pub mod onboarding;
 pub mod proto;
 pub mod pty;
+pub mod remote;
 pub mod render;
 pub mod script;
 pub mod server;
