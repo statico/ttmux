@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 — 2026-12-01
 
 - On Linux, `connect` could hang before the remote tabs appeared, and
-  never show them. It now connects every time.
+  never show them. It now connects every time. The fix is in
+  `ttmux proxy`, which runs on the remote host, so update ttmux there.
 
 ## 1.2.0 — 2026-12-01
 
