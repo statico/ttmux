@@ -1,6 +1,23 @@
 # Changelog
 
-## 1.1.4 — 2026-11-17
+## 1.2.0 — 2026-12-01
+
+- ttmux can now show the windows of a ttmux session on another host in
+  your own session (#10). Press the prefix and <kbd>g</kbd>, then type
+  the host name, or run `ttmux connect HOST`. The remote windows show
+  as tabs next to your own. Keys, splits and closes go to the remote
+  panes. If the connection drops, the tab names are struck through and
+  ttmux reconnects on its own. `ttmux disconnect HOST` removes the tabs,
+  and the panes keep running on the other host.
+
+  The connection goes through ssh only. ttmux runs
+  `ssh HOST ttmux proxy`, which talks to the session that is already
+  running there. No port or socket is opened on either host. ssh must
+  log in without a prompt, and both hosts need ttmux 1.2.0 or later.
+  The remote session must be named `main`. See `connect` in API.md, and
+  "Remote sessions" in SECURITY.md.
+- The README now says why ttmux is called ttmux.
+
 
 - The detach key now detaches only the client that pressed it. Before,
   when more than one terminal was attached to the same session, a
