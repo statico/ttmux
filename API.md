@@ -381,6 +381,13 @@ The remote windows appear as tabs next to your own. Keys, splits and closes
 go to the remote panes. If the link drops, their names are struck through
 and ttmux reconnects on its own. The key is `ctrl+t g`.
 
+Each connect, drop and retry goes in the session log, `main.log` in the
+socket directory (`$XDG_RUNTIME_DIR/ttmux-UID` or `$TMPDIR/ttmux-UID`).
+For more, turn on `general.debug` in the settings screen or with
+`ttmux set-option general.debug true`. It takes effect at once, and the
+log then also gets what ssh says and each list of windows the far side
+sends.
+
 ```
 ttmux connect macmini
 ttmux connect me@build.local

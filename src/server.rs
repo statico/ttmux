@@ -866,6 +866,7 @@ fn redirect_stdio(log: &Path) {
             libc::close(fd);
         }
     }
+    crate::LOG.store(true, std::sync::atomic::Ordering::Relaxed);
     eprintln!(
         "--- ttmux {} started, pid {}",
         env!("CARGO_PKG_VERSION"),

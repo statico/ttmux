@@ -311,13 +311,9 @@ fn run(
         if got_tree {
             backoff = Duration::from_secs(1);
         }
-        if events
-            .send(LinkEvent::Down(format!(
-                "{host}: {why}; retrying in {}s",
-                backoff.as_secs()
-            )))
-            .is_err()
-        {
+        let down = format!("{host}: {why}; retrying in {}s", backoff.as_secs());
+        crate::log(&down);
+        if events.send(LinkEvent::Down(down)).is_err() {
             break None;
         }
         let until = std::time::Instant::now() + backoff;
@@ -330,6 +326,7 @@ fn run(
         dead.store(true, Ordering::Relaxed);
     }
     if let Some(why) = fatal {
+        crate::log(format!("{host}: {why}; giving up"));
         let _ = events.send(LinkEvent::Fatal(format!("{host}: {why}")));
     }
 }
@@ -367,8 +364,10 @@ impl Session<'_> {
         let said = Arc::new(Mutex::new(String::new()));
         {
             let said = said.clone();
+            let host = self.host.to_string();
             std::thread::spawn(move || {
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
+                    crate::trace(|| format!("{host} ssh: {line}"));
                     if !line.trim().is_empty() {
                         *said.lock().unwrap() = line.trim().to_string();
                     }
@@ -417,6 +416,10 @@ impl Session<'_> {
         loop {
             match proto::read_msg::<_, ServerMsg>(&mut r) {
                 Ok(Some(ServerMsg::Tree(tabs))) => {
+                    if !got_tree {
+                        crate::log(format!("{}: connected", self.host));
+                    }
+                    crate::trace(|| format!("{} tree: {tabs:?}", self.host));
                     got_tree = true;
                     self.up.store(true, Ordering::Relaxed);
                     let mut new = vec![];
@@ -458,6 +461,7 @@ impl Session<'_> {
                     self.panes.retain(|id, (_, dead)| {
                         let keep = seen.contains(id);
                         if !keep {
+                            crate::log(format!("{}: pane {id} gone there", self.host));
                             dead.store(true, Ordering::Relaxed);
                         }
                         keep

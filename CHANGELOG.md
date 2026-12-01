@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Connects, drops and retries go in the session log, with the time.
+- New `general.debug` setting. Turn it on in the settings screen or with
+  `ttmux set-option general.debug true` to log what ssh says and each list
+  of windows a connected host sends.
+
 ## 1.2.1 — 2026-12-01
 
 - On Linux, `connect` could hang before the remote tabs appeared, and

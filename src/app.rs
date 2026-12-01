@@ -491,6 +491,7 @@ impl App {
     /// An app with no tabs and no panes: what `new` and what a handover both
     /// start from.
     fn empty(cfg: Config, cfg_path: PathBuf, area: Rect) -> App {
+        crate::DEBUG.store(cfg.general.debug, std::sync::atomic::Ordering::Relaxed);
         let keys = Keys::new(&cfg);
         let mut app = App {
             keys,
@@ -1181,13 +1182,17 @@ impl App {
 
     fn on_mirror(&mut self, ev: MirrorEvent) {
         match ev {
-            MirrorEvent::Open(id, tx) => self.mirrors.push(Mirror {
-                id,
-                tx,
-                tree: vec![],
-                sent: HashSet::new(),
-            }),
+            MirrorEvent::Open(id, tx) => {
+                crate::log(format!("mirror {id} open"));
+                self.mirrors.push(Mirror {
+                    id,
+                    tx,
+                    tree: vec![],
+                    sent: HashSet::new(),
+                })
+            }
             MirrorEvent::Close(id) => {
+                crate::log(format!("mirror {id} closed"));
                 self.mirrors.retain(|m| m.id != id);
                 if self.mirrors.is_empty() {
                     // ponytail: one set of pins for every mirror; per-mirror
@@ -2204,6 +2209,7 @@ impl App {
                 slot.watcher = Watcher::default();
             }
         }
+        crate::DEBUG.store(cfg.general.debug, std::sync::atomic::Ordering::Relaxed);
         self.cfg = cfg;
         self.keys.reload(&self.cfg);
         self.widgets.reload(&self.cfg.status.widgets);

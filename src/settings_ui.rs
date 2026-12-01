@@ -201,6 +201,7 @@ fn fields(cfg: &Config, section: usize) -> Vec<Field> {
                 bool_f("copy-mode", g.copy_mode),
                 bool_f("remain-on-exit", g.remain_on_exit),
                 list_f("update-environment", &g.update_environment),
+                bool_f("debug", g.debug),
             ]
         }
         1 => {
@@ -345,6 +346,7 @@ fn set(cfg: &mut Config, section: usize, index: usize, value: &str) -> Result<()
         (0, 13) => cfg.general.copy_mode = parse_bool(value),
         (0, 14) => cfg.general.remain_on_exit = parse_bool(value),
         (0, 15) => cfg.general.update_environment = parse_list(value),
+        (0, 16) => cfg.general.debug = parse_bool(value),
 
         (1, 0) => {
             cfg.appearance.border_style = match value {

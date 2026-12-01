@@ -51,7 +51,9 @@ no security email address. Do not open a public issue for a vulnerability.
   servers that are gone, and `spawn` removes a stale file before it binds.
 - The daemon does `fork`, `setsid`, `fork` again. It has no controlling
   terminal and it cannot get one. stdin and stdout go to `/dev/null`. stderr
-  goes to a log file that ttmux opens with mode `0600`.
+  goes to a log file that ttmux opens with mode `0600`. With
+  `general.debug` on, the log also gets the window and pane names of
+  connected hosts and what ssh prints.
 
 ### The wire protocol
 

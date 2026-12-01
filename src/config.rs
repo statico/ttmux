@@ -391,6 +391,9 @@ pub struct General {
     /// clipboard rather than the long-dead one that started the session.
     /// tmux calls this `update-environment`.
     pub update_environment: Vec<String>,
+    /// Write more to the session log: what ssh says on a `connect` link, and
+    /// each tree of windows the far side sends.
+    pub debug: bool,
 }
 
 impl Default for General {
@@ -428,6 +431,7 @@ impl Default for General {
             .iter()
             .map(|s| s.to_string())
             .collect(),
+            debug: false,
         }
     }
 }

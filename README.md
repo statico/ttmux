@@ -310,6 +310,7 @@ notifications = true         # programs can send OSC 9, 99, and 777
 copy-mode = false            # tmux's copy mode and mouse-drag copy
 remain-on-exit = false       # keep a pane after its program exits, for respawn-pane
 update-environment = ["SSH_AUTH_SOCK", "DISPLAY"]  # taken from each client that attaches
+debug = false                # more in the session log, for `connect` trouble
 
 [appearance]
 border-style = "curved"      # curved | square | heavy | double | dashed | divider | none

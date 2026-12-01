@@ -23,3 +23,29 @@ pub mod settings_ui;
 pub mod status;
 pub mod whichkey;
 pub mod widget;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// On once the daemon's stderr is its log file. Off in `--no-daemon`, where
+/// stderr is the screen.
+pub static LOG: AtomicBool = AtomicBool::new(false);
+/// `general.debug`, for threads that have no `App` to ask.
+pub static DEBUG: AtomicBool = AtomicBool::new(false);
+
+/// A line in the session log, stamped with the UTC time of day.
+pub fn log(msg: impl std::fmt::Display) {
+    if LOG.load(Ordering::Relaxed) {
+        let s = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+            % 86_400;
+        eprintln!("{:02}:{:02}:{:02}Z {msg}", s / 3600, s / 60 % 60, s % 60);
+    }
+}
+
+/// `log`, while `general.debug` is on.
+pub fn trace(msg: impl FnOnce() -> String) {
+    if DEBUG.load(Ordering::Relaxed) {
+        log(msg());
+    }
+}
