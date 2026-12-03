@@ -61,6 +61,30 @@ struct Sink {
     theme_reports: bool,
     /// What the child says it is doing, with OSC 7501.
     reports: crate::agent::Reports,
+    /// The child's progress bar (OSC 9;4), and when it last said so.
+    progress: Option<(Progress, Instant)>,
+}
+
+/// How long a progress report holds. Ghostty's own limit: a program that died
+/// cannot clear its bar, so one that means it says so again.
+const PROGRESS_TTL: Duration = Duration::from_secs(15);
+
+/// A program's progress bar: the OSC 9;4 state (1 to 4) and percentage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub state: u8,
+    pub percent: Option<u8>,
+}
+
+impl Progress {
+    /// The sequence that draws it, for the outer terminal.
+    pub fn bytes(self) -> Vec<u8> {
+        let percent = self.percent.map_or(String::new(), |p| format!(";{p}"));
+        format!("\x1b]9;4;{}{percent}\x1b\\", self.state).into_bytes()
+    }
+
+    /// The sequence that removes the bar.
+    pub const CLEAR: &'static [u8] = b"\x1b]9;4;0\x1b\\";
 }
 
 /// The kitty keyboard flags ttmux honours: disambiguate (1) and report all
@@ -182,6 +206,7 @@ impl vt100::Callbacks for Sink {
         self.modify_other_keys = 0;
         self.theme_reports = false;
         self.reports = Default::default();
+        self.progress = None;
     }
     fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
         // A pane can put anything here; a TAB or other control character draws
@@ -346,7 +371,20 @@ impl vt100::Callbacks for Sink {
                 .extend_from_slice(format!("\x1b]7501;?{end}").as_bytes()),
             [b"7501", body] => self.reports.apply(body),
             // A new shell prompt ends whatever the last command reported.
-            [b"133", b"A", ..] => self.reports.prompt(),
+            [b"133", b"A", ..] => {
+                self.reports.prompt();
+                self.progress = None;
+            }
+            // A progress bar, not a notification. The outer terminal has one
+            // bar for every pane, so the app picks whose to show.
+            [b"9", b"4", state @ (b"0" | b"1" | b"2" | b"3" | b"4"), rest @ ..] => {
+                let state = state[0] - b'0';
+                let percent = rest
+                    .first()
+                    .and_then(|p| std::str::from_utf8(p).ok()?.parse::<u8>().ok())
+                    .map(|p| p.min(100));
+                self.progress = (state != 0).then(|| (Progress { state, percent }, Instant::now()));
+            }
             // Desktop notifications go to the terminal that can show them.
             [b"9" | b"99" | b"777", ..] => {
                 self.notices.extend_from_slice(b"\x1b]");
@@ -731,6 +769,17 @@ impl Pane {
     /// What the child reported with OSC 7501, if it reported anything.
     pub fn reported(&self) -> Option<crate::agent::AgentState> {
         self.parser.callbacks().reports.state()
+    }
+
+    #[cfg(test)]
+    pub fn set_progress(&mut self, p: Progress) {
+        self.parser.callbacks_mut().progress = Some((p, Instant::now()));
+    }
+
+    /// The child's progress bar, while it is fresh and the child still runs.
+    pub fn progress(&self) -> Option<Progress> {
+        let (p, at) = self.parser.callbacks().progress?;
+        (at.elapsed() < PROGRESS_TTL && !self.is_dead() && !self.at_prompt()).then_some(p)
     }
 
     /// The title, then the progress and message the child reported, if any.
@@ -1477,6 +1526,24 @@ mod tests {
     }
 
     #[test]
+    fn progress_is_kept_apart_from_notifications() {
+        let mut p = vt100::Parser::new_with_callbacks(10, 20, 0, Sink::default());
+        let now = |p: &vt100::Parser<Sink>| p.callbacks().progress.map(|(p, _)| p);
+        p.process(b"\x1b]9;4;1;40\x07");
+        let bar = now(&p).expect("a bar");
+        assert_eq!(bar.bytes(), b"\x1b]9;4;1;40\x1b\\");
+        p.process(b"\x1b]9;4;3\x07");
+        assert_eq!(now(&p).unwrap().bytes(), b"\x1b]9;4;3\x1b\\");
+        p.process(b"\x1b]9;4;0\x07");
+        assert_eq!(now(&p), None);
+        p.process(b"\x1b]9;4;3\x07\x1b]133;A\x07");
+        assert_eq!(now(&p), None, "a new prompt ends it");
+        assert!(p.callbacks().notices.is_empty());
+        p.process(b"\x1b]9;hello\x07");
+        assert_eq!(p.callbacks().notices, b"\x1b]9;hello\x1b\\");
+    }
+
+    #[test]
     fn clipboard_notifications_and_colours_reach_the_right_side() {
         let mut p = vt100::Parser::new_with_callbacks(10, 20, 0, Sink::default());
         p.process(b"\x1b]52;c;aGk=\x07\x1b]777;notify;done;ok\x07\x1b]11;?\x07");
@@ -1780,6 +1847,7 @@ impl Pane {
         // acted on once.
         parser.callbacks_mut().copies.clear();
         parser.callbacks_mut().notices.clear();
+        parser.callbacks_mut().progress = None;
         let child = AdoptedChild {
             pid: snap.pid as libc::pid_t,
             gone: Arc::new(AtomicBool::new(false)),

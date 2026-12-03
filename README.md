@@ -307,6 +307,7 @@ tab-number-keys = "ctrl"     # ctrl | alt | ctrl-shift | off: modifier+1-9 or 0 
 passthrough-images = true    # kitty, iTerm2, and sixel inline images
 clipboard = true             # programs can copy with OSC 52
 notifications = true         # programs can send OSC 9, 99, and 777
+progress-bar = true          # show the active tab's OSC 9;4 progress
 copy-mode = false            # tmux's copy mode and mouse-drag copy
 remain-on-exit = false       # keep a pane after its program exits, for respawn-pane
 update-environment = ["SSH_AUTH_SOCK", "DISPLAY"]  # taken from each client that attaches
@@ -423,6 +424,8 @@ ttmux supports these terminal features for programs in a pane:
 - Window titles (OSC 0, 1, 2)
 - OSC 52 copy to your clipboard, and OSC 9, 99, and 777 notifications.
   You can disable each of them.
+- OSC 9;4 progress. The bar of your terminal shows the active tab, while that
+  tab is busy. You can disable it.
 - [OSC 7501 program status](https://www.superlogical.com/rex/docs/build/program-status):
   a program that reports `working`, `blocked`, `done`, or `error` sets the
   agent mark of its pane. See [Coding-agent alerts](#coding-agent-alerts).

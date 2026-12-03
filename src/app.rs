@@ -31,7 +31,7 @@ use crate::layout::{Layout, Mode, PaneId, Preset, Rect};
 use crate::line_edit::LineEdit;
 use crate::migrate::{PaneSnap, Snapshot, TabSnap};
 use crate::proto::{ServerMsg, Tree};
-use crate::pty::Pane;
+use crate::pty::{Pane, Progress};
 use crate::remote::{Link, LinkEvent};
 use crate::render;
 use crate::script::{Cmd, Win};
@@ -52,6 +52,8 @@ const BUSY_FOR: Duration = Duration::from_millis(400);
 /// How often a copy-mode drag held past a pane's edge scrolls a line, tmux's
 /// rate.
 const DRAG_SCROLL_EVERY: Duration = Duration::from_millis(50);
+/// How often to repeat the progress bar that is showing.
+const PROGRESS_AGAIN: Duration = Duration::from_secs(5);
 /// The least time between two agent bells passed to the outer terminal.
 const RING_GAP: Duration = Duration::from_secs(3);
 
@@ -389,6 +391,8 @@ pub struct App {
     paste_buffer: String,
     /// When an agent last rang the outer terminal's bell.
     last_ring: Option<Instant>,
+    /// The progress bar the outer terminal was last told to show, and when.
+    progress: Option<(Progress, Instant)>,
     /// Sessions on other hosts showing this one, and the panes they have
     /// sized: those follow the mirror, not this session's layout.
     mirrors: Vec<Mirror>,
@@ -521,6 +525,7 @@ impl App {
             copy: None,
             paste_buffer: String::new(),
             last_ring: None,
+            progress: None,
             mirrors: vec![],
             pinned: HashSet::new(),
             links: vec![],
@@ -2937,6 +2942,7 @@ impl App {
         let mut last_star = None;
         loop {
             if let Some(e) = self.exit() {
+                self.clear_progress(host);
                 return Ok(e);
             }
             // A dead event source is not a crash: the panes are untouched and
@@ -3054,11 +3060,13 @@ impl App {
             if output || second {
                 self.update_agents(host)?;
             }
+            self.show_progress(host)?;
             if second {
                 self.widgets.tick();
             }
             self.reap();
             if let Some(e) = self.exit() {
+                self.clear_progress(host);
                 return Ok(e);
             }
             dirty |= self.drag_scroll();
@@ -3127,6 +3135,10 @@ impl App {
                     slot.watcher.update(cfg, &title, &tail, bell)
                 }
             };
+            // A program drawing a progress bar is busy, whatever it prints.
+            if slot.state == AgentState::Idle && slot.pane.progress().is_some() {
+                slot.state = AgentState::Busy;
+            }
             if slot.watcher.take_alert() && bell_on {
                 ring = true;
             }
@@ -3139,6 +3151,47 @@ impl App {
             host.passthrough(b"\x07")?;
         }
         Ok(())
+    }
+
+    /// The progress bar to show: the active tab's, the focused pane first, and
+    /// only while the tab's own mark says busy.
+    fn wanted_progress(&self) -> Option<Progress> {
+        if !self.cfg.general.progress_bar {
+            return None;
+        }
+        let tab = self.tabs.get(self.tab)?;
+        std::iter::once(tab.focus)
+            .chain(tab.layout.ids())
+            .filter_map(|id| self.slots.get(&id))
+            .filter(|s| !self.cfg.agents.enabled || s.state == AgentState::Busy)
+            .find_map(|s| s.pane.progress())
+    }
+
+    /// Keep the outer terminal's one progress bar on the active tab.
+    fn show_progress(&mut self, host: &mut dyn Host) -> Result<()> {
+        let want = self.wanted_progress();
+        // Said again now and then: Ghostty drops a bar it has not heard of
+        // for 15s, and a client that just attached has not heard at all.
+        let current = match (want, self.progress) {
+            (Some(w), Some((shown, at))) => w == shown && at.elapsed() < PROGRESS_AGAIN,
+            (None, None) => true,
+            _ => false,
+        };
+        if !current {
+            match want {
+                Some(p) => host.passthrough(&p.bytes())?,
+                None => host.passthrough(Progress::CLEAR)?,
+            }
+            self.progress = want.map(|p| (p, Instant::now()));
+        }
+        Ok(())
+    }
+
+    /// Take the bar down before a client leaves: nothing else would.
+    fn clear_progress(&mut self, host: &mut dyn Host) {
+        if self.progress.take().is_some() {
+            let _ = host.passthrough(Progress::CLEAR);
+        }
     }
 
     // ------------------------------------------------------------ render
@@ -4263,6 +4316,30 @@ mod tests {
         // An override is what outlasts an escape sequence from the program.
         assert_eq!(a.slots[&id].pane.title_override.as_deref(), Some("logs"));
         assert!(!a.tabs[0].renamed);
+    }
+
+    #[test]
+    fn the_progress_bar_follows_the_active_busy_tab() {
+        let mut a = app();
+        let id = a.focus();
+        let bar = Progress {
+            state: 3,
+            percent: None,
+        };
+        let pane = &mut a.slots.get_mut(&id).unwrap().pane;
+        pane.set_progress(bar);
+        assert_eq!(pane.progress(), None, "a shell at its prompt");
+        pane.start_command = Some("cat".into());
+        assert_eq!(a.wanted_progress(), None, "the tab is not busy");
+        let mut host = FakeHost::default();
+        a.update_agents(&mut host).unwrap();
+        assert_eq!(a.slots[&id].state, AgentState::Busy, "progress is busy");
+        assert_eq!(a.wanted_progress(), Some(bar));
+        a.cfg.general.progress_bar = false;
+        assert_eq!(a.wanted_progress(), None, "turned off");
+        a.cfg.general.progress_bar = true;
+        a.dispatch(Action::NewTab).unwrap();
+        assert_eq!(a.wanted_progress(), None, "a background tab");
     }
 
     #[test]

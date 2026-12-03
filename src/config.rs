@@ -370,6 +370,9 @@ pub struct General {
     pub clipboard: bool,
     /// Let panes send desktop notifications (OSC 9, 99, 777).
     pub notifications: bool,
+    /// Show the active tab's progress (OSC 9;4) in the outer terminal's
+    /// progress bar, while that tab is busy.
+    pub progress_bar: bool,
     /// tmux's copy mode: select pane text with the keyboard or a mouse drag
     /// into a paste buffer. Off by default, because programs that copy on
     /// their own (coding agents, editors) want the drag for themselves.
@@ -408,6 +411,7 @@ impl Default for General {
             passthrough_images: true,
             clipboard: true,
             notifications: true,
+            progress_bar: true,
             copy_mode: false,
             remain_on_exit: false,
             prefix_timeout_ms: 1500,
