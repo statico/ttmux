@@ -774,6 +774,16 @@ impl Pane {
         self.child.borrow().process_id()
     }
 
+    /// Whether this is a shell with nothing running in the foreground. Never
+    /// true of a pane started with a command, or of one on another host.
+    pub fn at_prompt(&self) -> bool {
+        self.start_command.is_none()
+            && self
+                .master
+                .process_group_leader()
+                .is_some_and(|pg| self.pid() == Some(pg as u32))
+    }
+
     pub fn is_dead(&self) -> bool {
         self.exit_status().is_some()
     }
@@ -1046,6 +1056,20 @@ mod tests {
     }
 
     /// Pump until `f` holds or 5s pass. Returns whether it held.
+    #[test]
+    fn a_shell_is_at_its_prompt_until_it_runs_something() {
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.arg("-i");
+        let mut p = Pane::spawn_cmd(1, cmd, 100, 80, 24).unwrap();
+        assert!(pump_until(&mut p, |p| p.at_prompt()));
+        p.send(b"sleep 60\n");
+        assert!(pump_until(&mut p, |p| !p.at_prompt()));
+        p.send(b"\x03");
+        assert!(pump_until(&mut p, |p| p.at_prompt()));
+        p.start_command = Some("claude".into());
+        assert!(!p.at_prompt());
+    }
+
     fn pump_until(p: &mut Pane, f: impl Fn(&Pane) -> bool) -> bool {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {

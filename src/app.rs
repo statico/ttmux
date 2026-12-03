@@ -3106,13 +3106,26 @@ impl App {
         let bell_on = self.cfg.agents.bell_on_attention;
         let mut ring = false;
         let cfg = self.cfg.agents.clone();
+        // At a shell prompt nothing is busy, whatever the last command left
+        // on the screen: cargo's "Running ..." stays there for good.
+        let prompt_cfg = crate::config::Agents {
+            busy_patterns: vec![],
+            ..cfg.clone()
+        };
         for slot in self.slots.values_mut() {
             let title = slot.pane.title();
             let tail = slot.pane.tail(6);
             let bell = std::mem::take(&mut slot.pane.bell);
             slot.state = match slot.pane.reported() {
                 Some(state) => slot.watcher.report(state, bell),
-                None => slot.watcher.update(&cfg, &title, &tail, bell),
+                None => {
+                    let cfg = if slot.pane.at_prompt() {
+                        &prompt_cfg
+                    } else {
+                        &cfg
+                    };
+                    slot.watcher.update(cfg, &title, &tail, bell)
+                }
             };
             if slot.watcher.take_alert() && bell_on {
                 ring = true;
