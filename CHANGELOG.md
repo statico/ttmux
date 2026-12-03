@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 — 2026-12-02
 
-- A `connect` link that has worked no longer gives up. Before, if the
+- A `connect` link that has worked no longer gives up (#10). Before, if the
   session on the far host stopped (for example for an upgrade) or ssh
   failed once, its tabs went away. Now they stay struck through and ttmux
   keeps trying.
@@ -10,6 +10,9 @@
 - New `general.debug` setting. Turn it on in the settings screen or with
   `ttmux set-option general.debug true` to log what ssh says and each list
   of windows a connected host sends.
+- A tab no longer shows the busy spinner because of text a finished
+  command left above the shell prompt, such as cargo's `Running` line.
+- `set-option` can set an option that is not in the config file yet.
 
 ## 1.2.1 — 2026-12-01
 
