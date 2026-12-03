@@ -369,8 +369,9 @@ ttmux does not start a second copy while the first copy runs.
 
 ## Coding-agent alerts
 
-A pane that runs a coding agent gets a mark: `◐` for busy, `●` for "needs
-you", and `✓` for done. The status bar shows how many panes wait for you.
+A pane that runs a coding agent gets a mark in its border title: a spinner
+for busy (`◐` if `busy-spinner` is `none`), `●` for "needs you", and `✓` for
+done. The `divider` and `none` border styles have no title and no mark. The status bar shows how many panes wait for you.
 <kbd>ctrl+alt+n</kbd> goes to the next of these panes. ttmux finds the state
 with text patterns under `[agents]`, so you can add patterns for any agent.
 

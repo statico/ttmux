@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- `ttmux upgrade` connects again to the hosts you were connected to (#10).
+  Before, their tabs went away until you ran `connect`. The build you upgrade
+  from needs this change too, so the first upgrade still drops them.
+- The progress bar that Ghostty and other terminals draw (OSC 9;4) now shows
+  only the active tab, and only while ttmux marks that tab busy. Before, any
+  pane could turn it on. The new `general.progress-bar` setting turns it off.
+- Each pane shows its own status in its border title: a spinner for busy, `●`
+  for "needs you", and `✓` for done.
+- A program that draws a progress bar makes its tab busy.
+- The settings screen saves each change as you make it. It writes only the
+  setting that changed, and keeps comments and hand edits in the file.
+- In the settings screen, the left arrow always goes back to the sections.
+  <kbd>Enter</kbd>, <kbd>-</kbd> and <kbd>+</kbd> change a value.
+  <kbd>Esc</kbd> goes back one level, and closes the screen only from the
+  sections. <kbd>Tab</kbd> and the up and down arrows keep the text you typed.
+
 ## 1.2.2 — 2026-12-02
 
 - A `connect` link that has worked no longer gives up (#10). Before, if the

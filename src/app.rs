@@ -3283,7 +3283,7 @@ impl App {
                     render::draw_border(
                         buf,
                         framed,
-                        &slot.pane.border_title(),
+                        &self.pane_label(slot),
                         focused,
                         slot.state.is_alert(),
                         zoomed && focused,
@@ -3556,6 +3556,23 @@ impl App {
         });
         let frame = self.spin_frame().filter(|_| busy)?;
         Some(self.cfg.agents.busy_spinner.frames()[frame])
+    }
+
+    /// A pane's border title, behind the mark for what its agent is doing. A
+    /// busy pane turns in step with its tab.
+    fn pane_label(&self, slot: &Slot) -> String {
+        let mark = match slot.state {
+            AgentState::Busy => self.spin_frame().map_or(AgentState::Busy.glyph(), |f| {
+                self.cfg.agents.busy_spinner.frames()[f]
+            }),
+            state => state.glyph(),
+        };
+        let title = slot.pane.border_title();
+        if mark.is_empty() {
+            title
+        } else {
+            format!("{mark} {title}")
+        }
     }
 
     /// A tab shows the program's own title only while it has one pane: with
@@ -4386,6 +4403,32 @@ mod tests {
         assert!(a.cfg.agents.busy_spinner.frames().contains(&f));
         a.cfg.agents.busy_spinner = crate::config::BusySpinner::None;
         assert_eq!(a.tab_spinner(&a.tabs[0]), None);
+    }
+
+    #[test]
+    fn each_pane_border_carries_its_own_mark() {
+        let mut a = app();
+        let id = a.focus();
+        a.dispatch(Action::Split(Dir::Right)).unwrap();
+        let other = a.focus();
+        let label = |a: &App, id| a.pane_label(&a.slots[&id]);
+        let title = a.slots[&id].pane.border_title();
+        for (state, mark) in [(AgentState::Attention, "●"), (AgentState::Done, "✓")] {
+            a.slots.get_mut(&id).unwrap().state = state;
+            assert_eq!(label(&a, id), format!("{mark} {title}"));
+        }
+        assert_eq!(label(&a, other), a.slots[&other].pane.border_title());
+        a.slots.get_mut(&id).unwrap().state = AgentState::Busy;
+        let l = label(&a, id);
+        assert!(a
+            .cfg
+            .agents
+            .busy_spinner
+            .frames()
+            .iter()
+            .any(|f| l == format!("{f} {title}")));
+        a.cfg.agents.busy_spinner = crate::config::BusySpinner::None;
+        assert_eq!(label(&a, id), format!("◐ {title}"));
     }
 
     #[test]
