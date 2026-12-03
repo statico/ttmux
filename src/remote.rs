@@ -222,7 +222,8 @@ pub fn check_host(host: &str) -> Result<()> {
 }
 
 impl Link {
-    pub fn connect(host: &str) -> Result<Link> {
+    /// `known` says the link has worked before, so no failure ends it.
+    pub fn connect(host: &str, known: bool) -> Result<Link> {
         check_host(host)?;
         let (events_tx, events) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -234,7 +235,7 @@ impl Link {
             ssh: ssh.clone(),
         };
         let host = host.to_string();
-        std::thread::spawn(move || run(host, events_tx, stop, ssh));
+        std::thread::spawn(move || run(host, known, events_tx, stop, ssh));
         Ok(link)
     }
 }
@@ -266,6 +267,7 @@ fn ssh_command(host: &str) -> Command {
 /// The link thread: connect, relay, and on a drop wait and go again.
 fn run(
     host: String,
+    known: bool,
     events: Sender<LinkEvent>,
     stop: Arc<AtomicBool>,
     ssh: Arc<Mutex<Option<Process>>>,
@@ -289,7 +291,7 @@ fn run(
     let mut backoff = Duration::from_secs(1);
     // Once the link has worked, nothing is fatal: the far side going away
     // for a restart or an upgrade, or ssh failing for a while, is a drop.
-    let mut ever = false;
+    let mut ever = known;
     let fatal = loop {
         if stop.load(Ordering::SeqCst) {
             break None;

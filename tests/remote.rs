@@ -167,3 +167,38 @@ fn a_link_that_worked_keeps_trying_when_the_far_session_goes_away() {
     assert!(!log.contains("giving up"), "{log}");
     assert_eq!(near.out(&["list-windows"]).lines().count(), 2);
 }
+
+#[test]
+fn an_upgrade_here_connects_again() {
+    let path = std::env::var("PATH").unwrap();
+    let far = Session::start(path);
+    let bin = tempfile::tempdir().unwrap();
+    let near = Session::start(fake_ssh(bin.path(), &far.sock));
+
+    assert!(near.run(&["connect", "farhost"]).status.success());
+    near.wait_for(&["list-windows"], |w| w.lines().count() == 2);
+    assert!(near.run(&["upgrade"]).status.success());
+    near.wait_for(&["list-windows"], |w| w.lines().count() == 2);
+    near.wait_for(&["list-panes", "-a"], |p| p.lines().count() == 2);
+
+    // And the other side's upgrade is only a drop.
+    assert!(far.run(&["upgrade"]).status.success());
+    let id = near
+        .out(&["list-panes", "-a", "-F", "#{window} #{id}"])
+        .lines()
+        .find_map(|l| l.strip_prefix("2 ").map(str::to_string))
+        .expect("no pane in the remote window");
+    let log = near.sock.with_extension("log");
+    let deadline = Instant::now() + TIMEOUT;
+    while std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .matches("farhost: connected")
+        .count()
+        < 3
+    {
+        assert!(Instant::now() < deadline, "no reconnect in the log");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    near.run(&["send-keys", "-t", &id, "echo hi-$((6*7))", "Enter"]);
+    near.wait_for(&["capture-pane", "-t", &id], |s| s.contains("hi-42"));
+}

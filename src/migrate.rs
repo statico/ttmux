@@ -76,6 +76,8 @@ pub struct Snapshot {
     pub tabs: Vec<TabSnap>,
     /// One per pty master that follows, in the same order.
     pub panes: Vec<PaneSnap>,
+    /// The hosts whose windows are shown here, to connect to again.
+    pub hosts: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

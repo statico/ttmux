@@ -380,7 +380,7 @@ named `main`, and it needs this version of ttmux (`ttmux upgrade` it).
 The remote windows appear as tabs next to your own. Keys, splits and closes
 go to the remote panes. If the link drops, their names are struck through
 and ttmux reconnects on its own. Once a link has worked, ttmux keeps
-trying until you `disconnect`. The key is `ctrl+t g`.
+trying until you `disconnect`, and `ttmux upgrade` connects again. The key is `ctrl+t g`.
 
 Each connect, drop and retry goes in the session log, `main.log` in the
 socket directory (`$XDG_RUNTIME_DIR/ttmux-UID` or `$TMPDIR/ttmux-UID`).

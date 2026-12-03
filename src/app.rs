@@ -744,8 +744,9 @@ impl App {
             // any layout entry with no pane behind it. Its pid is no use
             // either -- the kernel is free to hand that number to someone
             // else the moment it is reaped.
-            // ponytail: a remote pane has no pty to pass on, and the link
-            // does not survive an upgrade; `connect` again afterwards.
+            // ponytail: a remote pane has no pty to pass on; the new server
+            // connects to its host again, and its tab comes back at the end
+            // of the list. Pass the tab's place on if that order matters.
             if slot.pane.is_dead() || slot.pane.remote.is_some() {
                 continue;
             }
@@ -789,6 +790,7 @@ impl App {
             rows: self.area.h,
             tabs,
             panes,
+            hosts: self.links.iter().map(|(l, _)| l.host.clone()).collect(),
         };
         Ok((snap, fds))
     }
@@ -880,6 +882,12 @@ impl App {
         }
         app.tab = active;
         app.sync_sizes();
+        for host in snap.hosts {
+            match Link::connect(&host, true) {
+                Ok(link) => app.links.push((link, HashMap::new())),
+                Err(e) => app.note(format!("{host}: {e:#}")),
+            }
+        }
         app
     }
 
@@ -1055,7 +1063,8 @@ impl App {
         if self.links.iter().any(|(l, _)| l.host == host) {
             bail!("already connected to {host}");
         }
-        self.links.push((Link::connect(host)?, HashMap::new()));
+        self.links
+            .push((Link::connect(host, false)?, HashMap::new()));
         self.note(format!("connecting to {host}"));
         Ok(())
     }
