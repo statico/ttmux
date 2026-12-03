@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 — 2026-12-02
 
 - `ttmux upgrade` connects again to the hosts you were connected to (#10).
   Before, their tabs went away until you ran `connect`. The build you upgrade
@@ -17,9 +17,6 @@
   <kbd>Enter</kbd>, <kbd>-</kbd> and <kbd>+</kbd> change a value.
   <kbd>Esc</kbd> goes back one level, and closes the screen only from the
   sections. <kbd>Tab</kbd> and the up and down arrows keep the text you typed.
-
-## 1.2.2 — 2026-12-02
-
 - A `connect` link that has worked no longer gives up (#10). Before, if the
   session on the far host stopped (for example for an upgrade) or ssh
   failed once, its tabs went away. Now they stay struck through and ttmux
