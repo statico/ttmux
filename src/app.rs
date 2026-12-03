@@ -2455,19 +2455,21 @@ impl App {
         match out {
             Outcome::Continue => {}
             Outcome::Close => self.overlay = Overlay::None,
-            Outcome::Apply => {
+            // A change is saved as it is made; a preview waits for its end.
+            Outcome::Apply | Outcome::Save => {
                 let cfg = self.cfg.clone();
                 self.apply_config(cfg);
-            }
-            Outcome::Save => {
-                let cfg = self.cfg.clone();
-                self.apply_config(cfg);
-                let result = match self.cfg.save(&self.cfg_path) {
-                    Ok(()) => Ok(format!("saved {}", tilde(&self.cfg_path))),
-                    Err(e) => Err(format!("save failed: {e}")),
-                };
                 if let Overlay::Settings(s) = &mut self.overlay {
-                    s.saved(result);
+                    if !s.editing() {
+                        let result = match s.unsaved(&self.cfg) {
+                            Some(before) => self.cfg.save_changes(before, &self.cfg_path),
+                            None => Ok(()),
+                        };
+                        s.saved(match result {
+                            Ok(()) => Ok(format!("saved {}", tilde(&self.cfg_path))),
+                            Err(e) => Err(format!("save failed: {e}")),
+                        });
+                    }
                 }
             }
         }
@@ -4340,6 +4342,29 @@ mod tests {
         a.cfg.general.progress_bar = true;
         a.dispatch(Action::NewTab).unwrap();
         assert_eq!(a.wanted_progress(), None, "a background tab");
+    }
+
+    #[test]
+    fn a_settings_change_is_on_disk_before_esc() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app();
+        a.cfg_path = dir.path().join("ttmux.toml");
+        a.overlay = Overlay::Settings(Settings::new());
+        let press = |a: &mut App, code| {
+            a.on_key(KeyEvent::new(code, KeyModifiers::NONE)).unwrap();
+        };
+        press(&mut a, KeyCode::Right);
+        press(&mut a, KeyCode::Down);
+        press(&mut a, KeyCode::Down);
+        press(&mut a, KeyCode::Enter); // mouse
+        assert!(!Config::load(&a.cfg_path).unwrap().general.mouse);
+        press(&mut a, KeyCode::Esc);
+        assert!(
+            matches!(a.overlay, Overlay::Settings(_)),
+            "back to the list"
+        );
+        press(&mut a, KeyCode::Esc);
+        assert!(matches!(a.overlay, Overlay::None));
     }
 
     #[test]

@@ -27,7 +27,7 @@ pub enum Outcome {
     Close,
     /// The config changed; re-apply it to the running session.
     Apply,
-    /// Write the config to disk.
+    /// Save again, for when saving the change itself failed.
     Save,
 }
 
@@ -512,6 +512,8 @@ pub struct Settings {
     error: Option<String>,
     /// What the last save did, on the error line until the next key.
     notice: Option<String>,
+    /// The config as last saved, once a key or click may have changed it.
+    base: Option<Box<Config>>,
 }
 
 impl Default for Settings {
@@ -525,15 +527,22 @@ impl Settings {
         Settings {
             section: 0,
             row: 0,
-            focus: Focus::Fields,
+            focus: Focus::Sections,
             scroll: 0,
             edit: Edit::None,
             error: None,
             notice: None,
+            base: None,
         }
     }
 
-    fn editing(&self) -> bool {
+    /// The config to save the changes against, if there are any.
+    pub fn unsaved(&self, cfg: &Config) -> Option<&Config> {
+        self.base.as_deref().filter(|b| *b != cfg)
+    }
+
+    /// Mid edit, when the live config may hold a preview.
+    pub fn editing(&self) -> bool {
         self.edit != Edit::None
     }
 
@@ -557,13 +566,17 @@ impl Settings {
     /// Show how an [`Outcome::Save`] went: where it wrote, or why it failed.
     pub fn saved(&mut self, result: Result<String, String>) {
         match result {
-            Ok(m) => self.notice = Some(m),
+            Ok(m) => {
+                self.notice = Some(m);
+                self.base = None;
+            }
             Err(e) => self.error = Some(e),
         }
     }
 
     pub fn on_key(&mut self, ev: KeyEvent, cfg: &mut Config) -> Outcome {
         self.notice = None;
+        self.base.get_or_insert_with(|| Box::new(cfg.clone()));
         match self.edit.clone() {
             Edit::Buffer(buf) => self.key_buffer(ev, cfg, buf),
             Edit::Colour(p) => self.key_colour(ev, cfg, p),
@@ -580,6 +593,12 @@ impl Settings {
         let kind = fs.get(self.row).map(|f| f.kind.clone());
 
         match ev.code {
+            // Esc goes back one level: an edit, then the fields, then the
+            // panel, so it never closes more than the user is looking at.
+            KeyCode::Esc if self.focus == Focus::Fields => {
+                self.focus = Focus::Sections;
+                self.error = None;
+            }
             KeyCode::Esc => return Outcome::Close,
             KeyCode::Char('s') => return Outcome::Save,
             KeyCode::Tab | KeyCode::BackTab => {
@@ -608,21 +627,20 @@ impl Settings {
                     }
                 }
             },
-            KeyCode::Left => match (self.focus, &kind) {
-                (Focus::Fields, Some(Kind::Choice(opts))) => return self.cycle(cfg, opts, -1),
-                (Focus::Fields, Some(Kind::Int { min, max })) => {
-                    return self.bump(cfg, *min, *max, -1)
+            // The arrows only ever move, whatever kind of row is selected, so
+            // left always leads back to the sections.
+            KeyCode::Left => self.focus = Focus::Sections,
+            KeyCode::Right => self.focus = Focus::Fields,
+            KeyCode::Home if self.focus == Focus::Fields => self.row = 0,
+            KeyCode::End if self.focus == Focus::Fields => self.row = fs.len().saturating_sub(1),
+            KeyCode::Char(ch @ ('-' | '+' | '=')) if self.focus == Focus::Fields => {
+                let delta = if ch == '-' { -1 } else { 1 };
+                match kind {
+                    Some(Kind::Choice(opts)) => return self.cycle(cfg, opts, delta),
+                    Some(Kind::Int { min, max }) => return self.bump(cfg, min, max, delta as i64),
+                    _ => {}
                 }
-                _ => self.focus = Focus::Sections,
-            },
-            KeyCode::Right => match (self.focus, &kind) {
-                (Focus::Sections, _) => self.focus = Focus::Fields,
-                (Focus::Fields, Some(Kind::Choice(opts))) => return self.cycle(cfg, opts, 1),
-                (Focus::Fields, Some(Kind::Int { min, max })) => {
-                    return self.bump(cfg, *min, *max, 1)
-                }
-                _ => {}
-            },
+            }
             KeyCode::Char(' ') | KeyCode::Enter => {
                 if self.focus == Focus::Sections {
                     self.focus = Focus::Fields;
@@ -704,14 +722,25 @@ impl Settings {
                 self.edit = Edit::None;
                 self.error = None;
             }
-            KeyCode::Enter => match set(cfg, self.section, self.row, buf.text()) {
-                Ok(()) => {
-                    self.edit = Edit::None;
-                    self.error = None;
-                    return Outcome::Apply;
+            // Tab and the arrows commit and move on, as in a spreadsheet, so
+            // moving away from a row never drops what was typed in it.
+            KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {
+                match set(cfg, self.section, self.row, buf.text()) {
+                    Ok(()) => {
+                        self.edit = Edit::None;
+                        self.error = None;
+                        let last = fields(cfg, self.section).len().saturating_sub(1);
+                        match ev.code {
+                            KeyCode::Tab | KeyCode::BackTab => self.focus = Focus::Sections,
+                            KeyCode::Up => self.row = self.row.saturating_sub(1),
+                            KeyCode::Down => self.row = (self.row + 1).min(last),
+                            _ => {}
+                        }
+                        return Outcome::Apply;
+                    }
+                    Err(e) => self.error = Some(e),
                 }
-                Err(e) => self.error = Some(e),
-            },
+            }
             _ => {}
         }
         Outcome::Continue
@@ -822,6 +851,7 @@ impl Settings {
     // ---------------------------------------------------------------- mouse
 
     pub fn on_mouse(&mut self, ev: MouseEvent, area: Rect, cfg: &mut Config) -> Outcome {
+        self.base.get_or_insert_with(|| Box::new(cfg.clone()));
         let g = geometry(area);
         let rows = g.fields.h as usize;
         let total = fields(cfg, self.section).len();
@@ -979,10 +1009,13 @@ impl Settings {
     fn hint(&self) -> &'static str {
         match self.edit {
             Edit::Capture | Edit::CaptureNew => "press a key, Esc to cancel",
-            Edit::Buffer(_) => "type to edit, Enter to commit, Esc to cancel",
+            Edit::Buffer(_) => "type to edit, Enter, Tab or ↑↓ to keep, Esc to cancel",
             Edit::Colour(_) => "↑↓←→ to pick, Tab for hex/RGB, Enter to accept, Esc to cancel",
             Edit::PickAction { .. } => "type to filter, ↑↓ to select, Enter to bind, Esc to cancel",
-            Edit::None => "↑↓ to move, ←→ to change, Enter to edit, S to save, Esc to close",
+            Edit::None if self.focus == Focus::Sections => {
+                "↑↓ to move, → to open, saved as you go, Esc to close"
+            }
+            Edit::None => "↑↓ to move, Enter to change, -/+ to step, ← or Esc to go back",
         }
     }
 
@@ -1033,7 +1066,7 @@ impl Settings {
                     segs.push((dot.into(), dot_style));
                     value = if on { "on" } else { "off" }.into();
                 }
-                // Arrows on the selected choice say ←→ turns it.
+                // Marks the selected choice as one of several.
                 (_, Kind::Choice(_)) if selected => value = format!("‹ {value} ›"),
                 _ => {}
             }
@@ -1222,15 +1255,15 @@ mod tests {
     fn int_field_steps_and_clamps() {
         let (mut s, mut cfg) = (Settings::new(), Config::default());
         goto(&mut s, &cfg, 0, "scrollback");
-        s.on_key(k(KeyCode::Right), &mut cfg);
+        s.on_key(c('+'), &mut cfg);
         assert!(cfg.general.scrollback > 10_000);
 
         cfg.general.scrollback = 1_000_000;
-        s.on_key(k(KeyCode::Right), &mut cfg);
+        s.on_key(c('+'), &mut cfg);
         assert_eq!(cfg.general.scrollback, 1_000_000);
 
         cfg.general.scrollback = 0;
-        s.on_key(k(KeyCode::Left), &mut cfg);
+        s.on_key(c('-'), &mut cfg);
         assert_eq!(cfg.general.scrollback, 0);
     }
 
@@ -1240,7 +1273,7 @@ mod tests {
         goto(&mut s, &cfg, 1, "border-style");
         let seen: Vec<BorderStyle> = (0..6)
             .map(|_| {
-                s.on_key(k(KeyCode::Right), &mut cfg);
+                s.on_key(c('+'), &mut cfg);
                 cfg.appearance.border_style
             })
             .collect();
@@ -1255,9 +1288,9 @@ mod tests {
                 BorderStyle::None,
             ]
         );
-        s.on_key(k(KeyCode::Right), &mut cfg);
+        s.on_key(c('+'), &mut cfg);
         assert_eq!(cfg.appearance.border_style, BorderStyle::Curved);
-        s.on_key(k(KeyCode::Left), &mut cfg);
+        s.on_key(c('-'), &mut cfg);
         assert_eq!(cfg.appearance.border_style, BorderStyle::None);
     }
 
@@ -1447,10 +1480,10 @@ mod tests {
         let (mut s, mut cfg) = (Settings::new(), Config::default());
         goto(&mut s, &cfg, 2, "effect");
         for want in [BarEffect::Starfield, BarEffect::Gradient, BarEffect::Flat] {
-            s.on_key(k(KeyCode::Right), &mut cfg);
+            s.on_key(c('+'), &mut cfg);
             assert_eq!(cfg.status.effect, want);
         }
-        s.on_key(k(KeyCode::Left), &mut cfg);
+        s.on_key(c('-'), &mut cfg);
         assert_eq!(cfg.status.effect, BarEffect::Gradient);
     }
 
@@ -1463,7 +1496,7 @@ mod tests {
             (KeysPreset::Screen, "ctrl+a "),
             (KeysPreset::Vim, "ctrl+t "),
         ] {
-            assert_eq!(s.on_key(k(KeyCode::Right), &mut cfg), Outcome::Apply);
+            assert_eq!(s.on_key(c('+'), &mut cfg), Outcome::Apply);
             assert_eq!(cfg.general.keys_preset, want);
             let rows = fields(&cfg, KEYS);
             assert!(
@@ -1517,6 +1550,7 @@ mod tests {
         let (mut s, mut cfg) = (Settings::new(), Config::default());
         let before = cfg.keys.clone();
         s.section = KEYS;
+        s.focus = Focus::Fields;
         s.row = krow(&cfg, "alt+left");
         s.on_key(k(KeyCode::Enter), &mut cfg);
         let out = s.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT), &mut cfg);
@@ -1597,7 +1631,7 @@ mod tests {
             BusySpinner::None,
             BusySpinner::Braille,
         ] {
-            assert_eq!(s.on_key(k(KeyCode::Right), &mut cfg), Outcome::Apply);
+            assert_eq!(s.on_key(c('+'), &mut cfg), Outcome::Apply);
             assert_eq!(cfg.agents.busy_spinner, want);
         }
     }
@@ -1611,7 +1645,7 @@ mod tests {
             TitlePosition::Hidden,
             TitlePosition::Top,
         ] {
-            assert_eq!(s.on_key(k(KeyCode::Right), &mut cfg), Outcome::Apply);
+            assert_eq!(s.on_key(c('+'), &mut cfg), Outcome::Apply);
             assert_eq!(cfg.appearance.title_position, want);
         }
     }
@@ -1738,8 +1772,37 @@ mod tests {
     }
 
     #[test]
+    fn left_and_esc_lead_back_from_every_kind_of_row() {
+        for section in 0..SECTIONS.len() {
+            for row in 0..fields(&Config::default(), section).len() {
+                for back in [KeyCode::Left, KeyCode::Esc] {
+                    let (mut s, mut cfg) = (Settings::new(), Config::default());
+                    (s.section, s.row, s.focus) = (section, row, Focus::Fields);
+                    assert_eq!(s.on_key(k(back), &mut cfg), Outcome::Continue);
+                    assert_eq!(s.focus, Focus::Sections, "{section}:{row}");
+                    assert_eq!(cfg, Config::default(), "{section}:{row}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn moving_off_a_text_edit_keeps_it() {
+        for code in [KeyCode::Tab, KeyCode::Up, KeyCode::Down] {
+            let (mut s, mut cfg) = (Settings::new(), Config::default());
+            goto(&mut s, &cfg, 2, "time-format");
+            s.on_key(k(KeyCode::Enter), &mut cfg);
+            type_str(&mut s, &mut cfg, "!");
+            assert_eq!(s.on_key(k(code), &mut cfg), Outcome::Apply);
+            assert_eq!(cfg.status.time_format, "%H:%M!");
+            assert!(!s.editing());
+        }
+    }
+
+    #[test]
     fn navigation_moves_rows_and_switches_focus() {
         let (mut s, mut cfg) = (Settings::new(), Config::default());
+        s.focus = Focus::Fields;
         s.on_key(c('j'), &mut cfg);
         assert_eq!(s.row, 1);
         s.on_key(c('k'), &mut cfg);

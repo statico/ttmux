@@ -884,6 +884,52 @@ pub fn write_private(path: &Path, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Carry each difference between `old` and `new` over to `doc`.
+fn merge(
+    doc: &mut dyn toml_edit::TableLike,
+    old: &dyn toml_edit::TableLike,
+    new: &dyn toml_edit::TableLike,
+) -> anyhow::Result<()> {
+    for (key, _) in old.iter().filter(|(k, _)| !new.contains_key(k)) {
+        doc.remove(key);
+    }
+    for (key, item) in new.iter() {
+        let was = old.get(key);
+        if was.is_some_and(|w| w.to_string() == item.to_string()) && !item.is_table() {
+            continue;
+        }
+        if let (Some(n), Some(w)) = (
+            item.as_table_like(),
+            was.and_then(toml_edit::Item::as_table_like),
+        ) {
+            let absent = doc.get(key).is_none();
+            let entry = doc
+                .entry(key)
+                .or_insert_with(|| toml_edit::Item::Table(Default::default()));
+            let table = entry
+                .as_table_like_mut()
+                .ok_or_else(|| anyhow::anyhow!("{key} is not a table"))?;
+            merge(table, w, n)?;
+            if absent && table.is_empty() {
+                doc.remove(key);
+            }
+            continue;
+        }
+        match (doc.get_mut(key), item) {
+            // Keep the comment at the end of the line.
+            (Some(toml_edit::Item::Value(v)), toml_edit::Item::Value(n)) => {
+                let decor = v.decor().clone();
+                *v = n.clone();
+                *v.decor_mut() = decor;
+            }
+            _ => {
+                doc.insert(key, item.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn config_path() -> PathBuf {
     if let Ok(p) = std::env::var("TTMUX_CONFIG") {
         return PathBuf::from(p);
@@ -908,6 +954,26 @@ impl Config {
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         write_private(path, &toml::to_string_pretty(self)?)
+    }
+
+    /// Write what changed since `before` into the file at `path`, and nothing
+    /// else: the settings screen saves on its own, so it must keep comments
+    /// and whatever was edited in the file by hand.
+    pub fn save_changes(&self, before: &Config, path: &Path) -> anyhow::Result<()> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e.into()),
+        };
+        let mut doc: toml_edit::DocumentMut = text.parse()?;
+        // Both sides serialised the same way, so a difference is a change.
+        let old: toml_edit::DocumentMut = toml::to_string(before)?.parse()?;
+        let new: toml_edit::DocumentMut = toml::to_string(self)?.parse()?;
+        merge(doc.as_table_mut(), old.as_table(), new.as_table())?;
+        let out = doc.to_string();
+        // Parsed before it is written: a bad file must not stop the next start.
+        toml::from_str::<Config>(&out)?;
+        write_private(path, &out)
     }
 
     /// The preset resolved, then `keys` applied on top. An override whose
@@ -1184,6 +1250,46 @@ mod tests {
 
     // An empty `keys` table is the default, and a round trip must not turn it
     // into a missing one that then re-inherits anything.
+    #[test]
+    fn save_changes_writes_only_what_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("ttmux.toml");
+        let text = "# mine\n[general]\nmouse = true # keep\nscrollback = 7\n";
+        std::fs::write(&p, text).unwrap();
+        let before = Config::default();
+        let mut c = before.clone();
+        c.general.mouse = false;
+        c.status.footer.enabled = !before.status.footer.enabled;
+        c.keys.insert("ctrl+t .".into(), "quit".into());
+        c.save_changes(&before, &p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            text.starts_with("# mine\n[general]\nmouse = false # keep\n"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("[appearance]") && !text.contains("[agents]"),
+            "{text}"
+        );
+        let back = Config::load(&p).unwrap();
+        assert_eq!(back.general.scrollback, 7, "a hand edit stays");
+        assert_eq!(back.status.footer.enabled, c.status.footer.enabled);
+        assert_eq!(back.keys, c.keys);
+        // Undone: the binding goes again.
+        before.save_changes(&c, &p).unwrap();
+        assert!(Config::load(&p).unwrap().keys.is_empty());
+    }
+
+    #[test]
+    fn save_changes_starts_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("sub/ttmux.toml");
+        let mut c = Config::default();
+        c.appearance.gap = 3;
+        c.save_changes(&Config::default(), &p).unwrap();
+        assert_eq!(Config::load(&p).unwrap(), c);
+    }
+
     #[test]
     fn save_then_load_preserves_an_empty_keys_map() {
         let dir = tempfile::tempdir().unwrap();

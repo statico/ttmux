@@ -285,9 +285,10 @@ program can read.
 ## Config
 
 The config file is `~/.config/ttmux/ttmux.toml`. ttmux writes it when you
-first save in the settings screen. Every key in the file is also in the
-settings screen. You can keep the file in version control and make changes
-in the screen.
+first change a setting in the settings screen. The screen saves each change
+immediately. It writes only that setting, and keeps your comments. Every key
+in the file is also in the settings screen. You can keep the file in version
+control and make changes in the screen.
 
 After you edit the file, press the prefix and <kbd>r</kbd> to reload it.
 ttmux does not reload the file automatically. The widget commands in the
