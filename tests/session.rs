@@ -34,6 +34,11 @@ impl Session {
             .args(["new", "-d", "-s", "test"])
             .env("TTMUX_SOCKET", &sock)
             .env("TTMUX_CONFIG", &cfg)
+            // A predictable shell, so the test does not depend on the
+            // developer's dotfiles (#12).
+            .env("SHELL", "/bin/sh")
+            .env("PS1", "$ ")
+            .env_remove("ENV")
             .status()
             .unwrap();
         assert!(status.success(), "ttmux new -d failed");

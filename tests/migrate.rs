@@ -42,6 +42,11 @@ impl Session {
             .args(args)
             .env("TTMUX_SOCKET", &self.sock)
             .env("TTMUX_CONFIG", &self.cfg)
+            // A predictable shell, so the test does not depend on the
+            // developer's dotfiles (#12).
+            .env("SHELL", "/bin/sh")
+            .env("PS1", "$ ")
+            .env_remove("ENV")
             // `upgrade` with no -t means $TTMUX_SESSION, and the log is named
             // for the session: run from inside ttmux, that is the real one's.
             .env("TTMUX_LOG", self.sock.with_extension("log"))
@@ -182,7 +187,8 @@ fn an_adopted_pane_still_closes_when_its_shell_exits() {
 fn upgrade_keeps_the_scrollback_and_the_screen_where_they_were() {
     let s = Session::start();
     s.keys("seq 1 60; echo filled''-up");
-    s.wait_for("filled-up");
+    // The prompt too, or it lands after `before` is taken.
+    s.wait_for("filled-up\n$");
     let before = s.capture();
     assert!(before.contains("\n1\n"), "no scrollback to test: {before}");
 

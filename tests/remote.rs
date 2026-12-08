@@ -42,6 +42,11 @@ impl Session {
             .args(args)
             .env("TTMUX_SOCKET", &self.sock)
             .env("TTMUX_CONFIG", self.sock.with_extension("toml"))
+            // A predictable shell, so the test does not depend on the
+            // developer's dotfiles (#12).
+            .env("SHELL", "/bin/sh")
+            .env("PS1", "$ ")
+            .env_remove("ENV")
             .env("TTMUX_LOG", self.sock.with_extension("log"))
             .env("PATH", &self.path)
             .env_remove("TTMUX")

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The test suite runs its panes in `/bin/sh`, so `make check` passes with
+  any login shell or prompt, such as powerlevel10k or fish (#12). Thanks
+  @cromedome.
+
 ## 1.3.0 — 2026-12-02
 
 - `ttmux upgrade` connects again to the hosts you were connected to (#10).
