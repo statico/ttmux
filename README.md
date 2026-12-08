@@ -336,7 +336,7 @@ busy-spinner = "braille"   # none, braille, circle, line, dots
 placement = "smart"          # smart | right | left | down | up | float
 
 [open.commands]
-".md" = "glow -p {}"
+".md" = 'glow -p -w "$(tput cols)" {}'  # glow wraps at 80 without -w
 ".ts,.js" = "vim -R {}"
 default = "less -+F {}"
 

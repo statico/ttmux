@@ -64,7 +64,7 @@ const PLACEMENTS: &[&str] = &["smart", "right", "left", "down", "up", "float"];
 /// Programs that show a file in a pane and stay open, and the extension
 /// each one is for (empty for any). Only those on `$PATH` are offered.
 const VIEWERS: &[(&str, &str, &str)] = &[
-    ("glow", "glow -p {}", ".md"),
+    ("glow", "glow -p -w \"$(tput cols)\" {}", ".md"),
     ("mdcat", "mdcat -p {}", ".md"),
     ("jq", "jq -C . {} | less -R", ".json"),
     ("csvlens", "csvlens {}", ".csv"),
@@ -543,7 +543,7 @@ fn set(cfg: &mut Config, section: usize, index: usize, value: &str) -> Result<()
                 .split_once('→')
                 .map(|(p, c)| (p.trim(), c.trim()))
                 .filter(|(p, c)| !p.is_empty() && !c.is_empty())
-                .ok_or("expected `pattern → command`, like `*.md → glow -p {}`")?;
+                .ok_or("expected `extensions → command`, like `.md → glow -p {}`")?;
             if old.as_deref() != Some(p) && cfg.open.commands.contains_key(p) {
                 return Err(format!("{p} already has a command"));
             }
