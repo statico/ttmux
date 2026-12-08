@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 — 2026-12-08
 
 - Option-click a file path in a pane to open the file in a new pane beside
   it (#11). `[open.commands]` gives a command for each list of extensions, for
