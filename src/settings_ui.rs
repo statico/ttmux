@@ -14,8 +14,8 @@ use ratatui::style::{Color, Modifier, Style};
 use crate::action::{Action, ALL_ACTIONS};
 use crate::color_picker::{self, Picker};
 use crate::config::{
-    BarEffect, Binding, BorderStyle, BusySpinner, Chord, Config, KeysPreset, Rgb, TabNumberKeys,
-    TitlePosition,
+    BarEffect, Binding, BorderStyle, BusySpinner, Chord, Config, KeysPreset, Placement, Rgb,
+    TabNumberKeys, TitlePosition,
 };
 use crate::layout::Rect;
 use crate::line_edit::LineEdit;
@@ -36,15 +36,19 @@ pub const SECTIONS: &[&str] = &[
     "Appearance",
     "Status bar",
     "Agents",
+    "Open",
     "Keys",
     "About",
 ];
 
+/// Index of the open section: placement, then a `pattern → command` row
+/// per file type, then a row that adds one.
+const OPEN: usize = 4;
 /// Index of the (dynamic) key-bindings section.
-const KEYS: usize = 4;
+const KEYS: usize = 5;
 /// Index of the read-only About section. It has no fields, so nothing in it
 /// can be selected or edited; `draw` paints it as text.
-const ABOUT: usize = 5;
+const ABOUT: usize = 6;
 
 const BORDER_STYLES: &[&str] = &[
     "curved", "square", "heavy", "double", "dashed", "divider", "none",
@@ -54,6 +58,7 @@ const EFFECTS: &[&str] = &["flat", "starfield", "gradient"];
 const SPINNERS: &[&str] = &["none", "braille", "circle", "line", "dots"];
 const KEYS_PRESETS: &[&str] = &["vim", "tmux", "screen"];
 const TAB_NUMBER_KEYS: &[&str] = &["ctrl", "alt", "ctrl-shift", "off"];
+const PLACEMENTS: &[&str] = &["smart", "right", "left", "down", "up", "float"];
 
 /// How a field is edited.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +162,17 @@ fn tab_number_keys_name(t: TabNumberKeys) -> &'static str {
     }
 }
 
+fn placement_name(p: Placement) -> &'static str {
+    match p {
+        Placement::Smart => "smart",
+        Placement::Right => "right",
+        Placement::Left => "left",
+        Placement::Down => "down",
+        Placement::Up => "up",
+        Placement::Float => "float",
+    }
+}
+
 fn spinner_name(s: BusySpinner) -> &'static str {
     match s {
         BusySpinner::None => "none",
@@ -257,6 +273,20 @@ fn fields(cfg: &Config, section: usize) -> Vec<Field> {
                 list_f("done-patterns", &a.done_patterns),
             ]
         }
+        // A command row has no label, like a key row: its pattern is the
+        // left-hand side.
+        OPEN => std::iter::once(choice_f(
+            "placement",
+            PLACEMENTS,
+            placement_name(cfg.open.placement),
+        ))
+        .chain(cfg.open.commands.iter().map(|(p, c)| Field {
+            label: "",
+            kind: Kind::Text,
+            value: format!("{p} → {c}"),
+        }))
+        .chain([text_f("add", "")])
+        .collect(),
         // The resolved map, not `cfg.keys`: the latter holds only overrides and
         // is empty by default.
         KEYS => cfg
@@ -414,6 +444,44 @@ fn set(cfg: &mut Config, section: usize, index: usize, value: &str) -> Result<()
         (3, 3) => cfg.agents.attention_patterns = parse_list(value),
         (3, 4) => cfg.agents.busy_patterns = parse_list(value),
         (3, 5) => cfg.agents.done_patterns = parse_list(value),
+        (OPEN, 0) => {
+            cfg.open.placement = match value {
+                "smart" => Placement::Smart,
+                "right" => Placement::Right,
+                "left" => Placement::Left,
+                "down" => Placement::Down,
+                "up" => Placement::Up,
+                "float" => Placement::Float,
+                other => return Err(format!("unknown placement: {other}")),
+            }
+        }
+        // A command row, or the add row after them. Clearing a row removes
+        // it; the add row left empty adds nothing.
+        (OPEN, i) => {
+            let old = cfg.open.commands.keys().nth(i - 1).cloned();
+            if old.is_none() && i - 1 != cfg.open.commands.len() {
+                return Err("no such field".into());
+            }
+            let value = value.trim();
+            if value.is_empty() {
+                if let Some(old) = old {
+                    cfg.open.commands.remove(&old);
+                }
+                return Ok(());
+            }
+            let (p, c) = value
+                .split_once('→')
+                .map(|(p, c)| (p.trim(), c.trim()))
+                .filter(|(p, c)| !p.is_empty() && !c.is_empty())
+                .ok_or("expected `pattern → command`, like `*.md → glow -p {}`")?;
+            if old.as_deref() != Some(p) && cfg.open.commands.contains_key(p) {
+                return Err(format!("{p} already has a command"));
+            }
+            if let Some(old) = old {
+                cfg.open.commands.remove(&old);
+            }
+            cfg.open.commands.insert(p.to_string(), c.to_string());
+        }
 
         (KEYS, i) => {
             let (map, _) = cfg.keymap();
@@ -669,6 +737,17 @@ impl Settings {
                     return Outcome::Apply;
                 }
             }
+            KeyCode::Char('d')
+                if self.section == OPEN && self.row > 0 && self.row < fs.len() - 1 =>
+            {
+                return self.apply(cfg, "");
+            }
+            KeyCode::Char('a') if self.section == OPEN => {
+                self.error = None;
+                self.focus = Focus::Fields;
+                self.row = fs.len() - 1;
+                self.edit = Edit::Buffer(LineEdit::default());
+            }
             KeyCode::Char('a') if self.section == KEYS => {
                 self.error = None;
                 self.edit = Edit::CaptureNew;
@@ -731,6 +810,16 @@ impl Settings {
                         self.error = None;
                         let last = fields(cfg, self.section).len().saturating_sub(1);
                         match ev.code {
+                            // The commands are sorted by pattern, so the
+                            // edited one may have moved.
+                            KeyCode::Enter if self.section == OPEN => {
+                                let p = buf.text().split_once('→').map(|(p, _)| p.trim());
+                                if let Some(i) =
+                                    p.and_then(|p| cfg.open.commands.keys().position(|k| k == p))
+                                {
+                                    self.row = i + 1;
+                                }
+                            }
                             KeyCode::Tab | KeyCode::BackTab => self.focus = Focus::Sections,
                             KeyCode::Up => self.row = self.row.saturating_sub(1),
                             KeyCode::Down => self.row = (self.row + 1).min(last),
@@ -1015,6 +1104,9 @@ impl Settings {
             Edit::None if self.focus == Focus::Sections => {
                 "↑↓ to move, → to open, saved as you go, Esc to close"
             }
+            Edit::None if self.section == OPEN => {
+                "↑↓ to move, Enter to change, a to add, d to delete, ← or Esc to go back"
+            }
             Edit::None => "↑↓ to move, Enter to change, -/+ to step, ← or Esc to go back",
         }
     }
@@ -1032,7 +1124,11 @@ impl Settings {
                 "" => match f.value.split_once('→') {
                     Some((b, a)) => {
                         let b = b.trim();
-                        let mark = if overridden(cfg, b) { '*' } else { ' ' };
+                        let mark = if self.section == KEYS && overridden(cfg, b) {
+                            '*'
+                        } else {
+                            ' '
+                        };
                         (format!("{mark}{b}"), a.trim().to_string())
                     }
                     None => (f.value.clone(), String::new()),
@@ -1683,7 +1779,7 @@ mod tests {
     fn every_config_key_has_a_row() {
         let cfg = Config::default();
         let top = toml::Value::try_from(&cfg).unwrap();
-        for (section, table) in ["general", "appearance", "status", "agents"]
+        for (section, table) in ["general", "appearance", "status", "agents", "open"]
             .iter()
             .enumerate()
         {
@@ -1784,6 +1880,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn open_commands_are_added_edited_and_deleted_in_their_rows() {
+        let (mut s, mut cfg) = (Settings::new(), Config::default());
+        (s.section, s.focus) = (OPEN, Focus::Fields);
+        let cmds = |cfg: &Config| {
+            cfg.open
+                .commands
+                .iter()
+                .map(|(p, c)| format!("{p}={c}"))
+                .collect::<Vec<_>>()
+        };
+
+        // `a` types a new row; one without an arrow is refused.
+        s.on_key(c('a'), &mut cfg);
+        type_str(&mut s, &mut cfg, "*.md");
+        assert_eq!(s.on_key(k(KeyCode::Enter), &mut cfg), Outcome::Continue);
+        assert!(s.error.is_some());
+        type_str(&mut s, &mut cfg, " → glow -p {}");
+        assert_eq!(s.on_key(k(KeyCode::Enter), &mut cfg), Outcome::Apply);
+        s.on_key(c('a'), &mut cfg);
+        type_str(&mut s, &mut cfg, "*.{js,ts} → vim -R");
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        assert_eq!(cmds(&cfg), ["*.md=glow -p {}", "*.{js,ts}=vim -R"]);
+        assert_eq!(s.row, 2, "on the row just added");
+
+        // Enter edits the whole row, pattern included.
+        s.row = 1;
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        for _ in 0.."*.md → glow -p {}".chars().count() {
+            s.on_key(k(KeyCode::Backspace), &mut cfg);
+        }
+        type_str(&mut s, &mut cfg, "*.markdown → cat");
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        assert_eq!(cmds(&cfg), ["*.markdown=cat", "*.{js,ts}=vim -R"]);
+
+        // `d` deletes, and never the placement or the add row.
+        s.row = 2;
+        assert_eq!(s.on_key(c('d'), &mut cfg), Outcome::Apply);
+        assert_eq!(cmds(&cfg), ["*.markdown=cat"]);
+        for row in [0, 2] {
+            s.row = row;
+            s.on_key(c('d'), &mut cfg);
+        }
+        assert_eq!(cmds(&cfg), ["*.markdown=cat"]);
+        assert_eq!(cfg.open.placement, Placement::Smart);
     }
 
     #[test]

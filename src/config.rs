@@ -649,9 +649,36 @@ pub struct Config {
     pub appearance: Appearance,
     pub status: StatusBar,
     pub agents: Agents,
+    /// What an option-click on a file path opens, and where.
+    pub open: Open,
     /// Overrides on top of `general.keys-preset`: binding string -> action
     /// string. An action of `""` or `"none"` unbinds the preset's binding.
     pub keys: BTreeMap<String, String>,
+}
+
+/// Where an option-clicked file opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Placement {
+    /// Beside the clicked pane along its longer side: right of a wide pane,
+    /// below a tall one.
+    #[default]
+    Smart,
+    Right,
+    Left,
+    Down,
+    Up,
+    /// A floating pane over the tab.
+    Float,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Open {
+    pub placement: Placement,
+    /// File name pattern -> shell command, with `{}` for the path. The
+    /// longest pattern that matches wins; with none, `less -+F {}`.
+    pub commands: BTreeMap<String, String>,
 }
 
 /// Chords that need no prefix. Shared by every preset.

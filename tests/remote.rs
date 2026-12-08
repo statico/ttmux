@@ -22,12 +22,19 @@ struct Session {
 
 impl Session {
     fn start(path: String) -> Session {
+        Session::start_with(path, "")
+    }
+
+    fn start_with(path: String, config: &str) -> Session {
         let dir = tempfile::tempdir().unwrap();
         let s = Session {
             sock: dir.path().join("s.sock"),
             path,
             _dir: dir,
         };
+        if !config.is_empty() {
+            std::fs::write(s.sock.with_extension("toml"), config).unwrap();
+        }
         assert!(s.run(&["new", "-d", "-s", "test"]).status.success());
         let deadline = Instant::now() + TIMEOUT;
         while !proto::is_live(&s.sock) {
@@ -206,4 +213,44 @@ fn an_upgrade_here_connects_again() {
     }
     near.run(&["send-keys", "-t", &id, "echo hi-$((6*7))", "Enter"]);
     near.wait_for(&["capture-pane", "-t", &id], |s| s.contains("hi-42"));
+}
+
+#[test]
+fn opening_a_file_from_a_remote_pane_opens_it_over_there() {
+    let path = std::env::var("PATH").unwrap();
+    let far = Session::start_with(path, "[open.commands]\n\"*.md\" = \"cat {}; sleep 60\"\n");
+    let bin = tempfile::tempdir().unwrap();
+    let near = Session::start(fake_ssh(bin.path(), &far.sock));
+    let docs = tempfile::tempdir().unwrap();
+    std::fs::write(docs.path().join("plan.md"), "opened-there\n").unwrap();
+
+    assert!(near.run(&["connect", "farhost"]).status.success());
+    near.wait_for(&["list-windows"], |w| w.lines().count() == 2);
+    let id = near
+        .out(&["list-panes", "-a", "-F", "#{window} #{id}"])
+        .lines()
+        .find_map(|l| l.strip_prefix("2 ").map(str::to_string))
+        .expect("no pane in the remote window");
+    let cd = format!("cd '{}'", docs.path().display());
+    assert!(near
+        .run(&["send-keys", "-t", &id, &cd, "Enter"])
+        .status
+        .success());
+    far.wait_for(&["list-panes", "-F", "#{pane_current_path}"], |p| {
+        p.contains(&*docs.path().file_name().unwrap().to_string_lossy())
+    });
+
+    // The path means a file over there, found from that pane's directory,
+    // and the far server's own [open] picks what shows it.
+    assert!(near
+        .run(&["open-file", "-t", &id, "plan.md"])
+        .status
+        .success());
+    let panes = far.wait_for(&["list-panes", "-F", "#{pane_id}=#{@opened-from}"], |p| {
+        p.contains("=%1")
+    });
+    let viewer = panes.lines().find_map(|l| l.strip_suffix("=%1")).unwrap();
+    far.wait_for(&["capture-pane", "-t", viewer], |s| {
+        s.contains("opened-there")
+    });
 }

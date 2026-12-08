@@ -330,6 +330,16 @@ enabled = true
 bell-on-attention = true
 busy-spinner = "braille"   # none, braille, circle, line, dots
 
+# What an option-click on a file path in a pane opens. {} is the path.
+# The longest pattern that matches wins. With no match, less shows the file.
+[open]
+placement = "smart"          # smart | right | left | down | up | float
+
+[open.commands]
+"*.md" = "glow -p {}"
+"*.{js,ts}" = "vim -R {}"
+"*" = "less {}"
+
 # Overrides on top of the preset. "none" unbinds a key, and "command"
 # runs a scripting command each time the key is pressed.
 [keys]
@@ -366,6 +376,30 @@ A slow command does not stop the screen. The command runs in its own thread.
 ttmux does not start a second copy while the first copy runs.
 
 </details>
+
+## Open files from a pane
+
+Hold <kbd>Option</kbd> (<kbd>Alt</kbd>) and click a file path in a pane.
+ttmux opens the file in a new pane beside it. This also works in programs
+that use the mouse, such as vim and Claude Code. A plain click does not open
+files. When the click is not on a file, it is a plain click.
+
+- A relative path is looked for in the directory of the pane, then in each
+  parent directory up to the root of the repository.
+- `[open.commands]` gives a command for each file name pattern, for example
+  `glow` for Markdown. With no match, ttmux uses `less`.
+- `placement` sets where the pane opens. `smart` opens it to the right of a
+  wide pane and below a tall pane. `float` opens a floating pane.
+- The next file from the same pane opens in the same new pane.
+- You can change all of this in the Open section of the settings screen.
+  Each row there is `pattern → command`. Press <kbd>a</kbd> to add a row and
+  <kbd>d</kbd> to delete one.
+- In a pane from `connect`, the far host opens the file. It uses its own
+  `[open]` settings and its own programs.
+
+Terminals do not send <kbd>Cmd</kbd> to programs, so <kbd>Cmd</kbd>+<kbd>Option</kbd>-click
+is the same as <kbd>Option</kbd>-click. `ttmux open-file PATH` does the same
+thing from a script.
 
 ## Coding-agent alerts
 

@@ -300,6 +300,32 @@ ttmux respawn-pane -t %3
 ttmux respawn-pane -k -- htop
 ```
 
+### open-file
+
+```
+ttmux open-file [-t PANE] PATH
+```
+
+Show a file beside a pane. This is what an option-click on a path in a pane
+does. A relative PATH is looked for in the pane's directory, then in each
+parent directory up to the root of the repository. The `[open]` table in the
+config gives the command and the place for the new pane. The new pane gets the
+`@opened-from` option with the id of the first pane. The next file from the
+same pane replaces the file in that pane.
+
+On a remote pane, the command goes to the far server. The far server looks for
+the file there and uses its own `[open]` table. The far server does not send a
+reply, so a file that is not there gives no error.
+
+| Flag | Meaning |
+|---|---|
+| `-t`, `--target PANE` | the pane to act on. Default is the focused one |
+
+```
+ttmux open-file docs/plan.md
+ttmux open-file -t %2 src/main.rs
+```
+
 ### list-panes
 
 ```

@@ -345,6 +345,14 @@ pub const COMMANDS: &[Spec] = &[
         examples: &["ttmux respawn-pane -t %3", "ttmux respawn-pane -k -- htop"],
     },
     Spec {
+        name: "open-file",
+        group: "panes",
+        about: "show a file beside a pane with the command [open] picks, as an option-click on its path does",
+        args: "PATH",
+        flags: &[TARGET_PANE],
+        examples: &["ttmux open-file docs/plan.md", "ttmux open-file -t %2 src/main.rs"],
+    },
+    Spec {
         name: "list-panes",
         group: "panes",
         about: "one line per pane",
@@ -873,6 +881,10 @@ pub enum Cmd {
         kill: bool,
         command: Option<String>,
     },
+    OpenFile {
+        target: Option<PaneId>,
+        path: String,
+    },
     ListPanes {
         all: bool,
         json: bool,
@@ -1126,6 +1138,14 @@ pub fn parse(verb: &str, args: &[String]) -> Result<Cmd> {
                 kill,
                 command: a.command(verb)?,
             }
+        }
+        "open-file" => {
+            let target = a.pane_target()?;
+            let path = a.joined();
+            if path.is_empty() {
+                bail!("open-file needs a path");
+            }
+            Cmd::OpenFile { target, path }
         }
         "list-panes" => {
             let all = a.flag(&["-a", "--all"]);

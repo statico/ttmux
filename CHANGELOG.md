@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Option-click a file path in a pane to open the file in a new pane beside
+  it (#11). `[open.commands]` gives a command for each file name pattern, for
+  example `glow` for Markdown, and `less` opens everything else.
+  `open.placement` sets where the pane opens: beside the pane along its longer
+  side, in a fixed direction, or floating. The next file from the same pane
+  opens in the same new pane. In a `connect` pane, the far host opens the
+  file with its own settings. You can set all of it in the Open section of
+  the settings screen. `ttmux open-file PATH` does the same from a
+  script. Thanks @cromedome for the idea and the design.
 - The test suite runs its panes in `/bin/sh`, so `make check` passes with
   any login shell or prompt, such as powerlevel10k or fish (#12). Thanks
   @cromedome.

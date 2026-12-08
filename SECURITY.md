@@ -135,6 +135,11 @@ no security email address. Do not open a public issue for a vulnerability.
   ratatui drops graphemes that hold control characters, so a widget cannot
   write escape sequences to your terminal.
 - A custom widget name never shadows a built-in widget. See `src/status.rs`.
+- An `[open.commands]` entry is a shell command too. It runs only when you
+  option-click a path, or when `ttmux open-file` asks. The path comes from
+  pane output, so ttmux opens it only if it is a file that exists, and puts
+  it in the command in single quotes. A path cannot add shell syntax to the
+  command. See `quote` in `src/open.rs`.
 
 ### Terminal escape sequences
 
@@ -166,7 +171,7 @@ ttmux aims to be at least as strict as a default tmux.
 |---|---|---|
 | Socket | `0700` directory, owner only | the same |
 | A pane scripting its session | allowed (`send-keys`, `run-shell`) | allowed (`send-keys`, `split-window <cmd>`) |
-| Config that runs commands | `run-shell`, `#()`, and plugins, read at start or on `source-file` | widgets and `shell`, read at start or on reload |
+| Config that runs commands | `run-shell`, `#()`, and plugins, read at start or on `source-file` | widgets, `shell` and `[open.commands]`, read at start or on reload |
 | Image passthrough | off (`allow-passthrough`) | on, drawing sequences only |
 | OSC 52 from a program | ignored (`set-clipboard external`) | copied, `clipboard = false` to ignore |
 | Notifications | not forwarded | forwarded, `notifications = false` to drop |
@@ -205,7 +210,7 @@ ttmux does not defend against these.
 - **`$TTMUX_SOCKET`.** The override wins outright. It skips the session-name
   check and the `0700` directory check. Point it only at a path you own.
 - **The config file.** ttmux treats it as trusted input and runs its widget
-  commands and `shell` without asking. A program that can write the file,
+  commands, `shell` and `[open.commands]` without asking. A program that can write the file,
   such as a coding agent allowed to edit files, gets those commands run at
   the next start or reload. `ttmux set-option` writes the same keys over the
   socket. Keep `~/.config/ttmux` out of what an agent may write, as you

@@ -917,12 +917,18 @@ impl App {
             r.command(&argv);
             return Ok(None);
         }
+        self.split_here(Some(dir), command)
+    }
+
+    /// `split` for a pane on this server. A `dir` of `None` splits along
+    /// the pane's longer side.
+    fn split_here(&mut self, dir: Option<Dir>, command: Option<&str>) -> Result<Option<PaneId>> {
         let cwd = self.focused_cwd();
         let near = self.focus();
         let id = self.spawn_pane(cwd, command)?;
         let t = self.tab_mut();
         t.layout.set_zoom(None);
-        if !t.layout.insert(id, Some(near), Some(dir)) {
+        if !t.layout.insert(id, Some(near), dir) {
             // The pty is already running, so a refused split has to kill it or
             // it lives on in `slots` with no tile: invisible and unkillable.
             self.close_pane(id);
@@ -933,6 +939,120 @@ impl App {
         t.focus = id;
         self.sync_sizes();
         Ok(Some(id))
+    }
+
+    /// Show the file that `word` names beside pane `id`, with the command
+    /// that `[open]` picks for it; see [`crate::open`]. The pane that opens is
+    /// marked, and the next file from the same pane replaces what it shows.
+    /// A remote pane asks its own server, which finds the file there and
+    /// picks the command from its own config.
+    fn open_file(&mut self, id: PaneId, word: &str) -> Result<String> {
+        let pane = &self.slots.get(&id).context("no such pane")?.pane;
+        if let Some(r) = pane.remote.clone() {
+            r.command(&["open-file", "-t", &r.target(), word]);
+            return Ok(String::new());
+        }
+        let Some(path) = crate::open::resolve(word, pane.cwd().as_deref()) else {
+            bail!("no file {word}");
+        };
+        let command = crate::open::command_for(&self.cfg.open, &path);
+        let from = format!("%{id}");
+        let tab = self.tab_of(id)?;
+        self.select_tab(tab);
+        let shown = self.tabs[tab].layout.ids().into_iter().find(|v| {
+            self.slots
+                .get(v)
+                .is_some_and(|s| s.pane.options.get("@opened-from") == Some(&from))
+        });
+        if let Some(v) = shown {
+            self.respawn_pane(v, true, Some(command))?;
+            self.set_focus(v);
+            return Ok(format!("%{v}"));
+        }
+        self.set_focus(id);
+        use crate::config::Placement::*;
+        let placement = self.cfg.open.placement;
+        let dir = match placement {
+            Smart | Float => None,
+            Right => Some(Dir::Right),
+            Left => Some(Dir::Left),
+            Down => Some(Dir::Down),
+            Up => Some(Dir::Up),
+        };
+        let Some(v) = self.split_here(dir, Some(&command))? else {
+            bail!("no room beside %{id}");
+        };
+        if placement == Float {
+            self.tab_mut().layout.toggle_float(v);
+            self.sync_sizes();
+        }
+        if let Some(s) = self.slots.get_mut(&v) {
+            s.pane.options.insert("@opened-from".into(), from);
+        }
+        Ok(format!("%{v}"))
+    }
+
+    /// The word under (x, y) in pane `id`, joined across rows that wrapped.
+    fn word_at(&mut self, id: PaneId, x: u16, y: u16) -> Option<String> {
+        let inner = self.inner(id, self.tabs[self.tab].layout.rect_of(id)?);
+        if !inner.contains(x, y) {
+            return None;
+        }
+        let pane = &mut self.slots.get_mut(&id)?.pane;
+        let line = pane.scrolled_off() as isize + (y - inner.y) as isize - pane.scroll as isize;
+        let (mut chars, _) = pane.line_chars(line)?;
+        let mut at = (x - inner.x) as usize;
+        // Rows before that wrapped into this one, then rows this wraps into.
+        let mut up = line - 1;
+        while let Some((before, true)) = pane.line_chars(up) {
+            at += before.len();
+            chars.splice(0..0, before);
+            up -= 1;
+        }
+        let mut down = line;
+        while let Some((_, true)) = pane.line_chars(down) {
+            down += 1;
+            let Some((next, _)) = pane.line_chars(down) else {
+                break;
+            };
+            chars.extend(next);
+        }
+        if chars.get(at).is_none_or(|c| c.is_whitespace()) {
+            return None;
+        }
+        let start = chars[..at]
+            .iter()
+            .rposition(|c| c.is_whitespace())
+            .map_or(0, |i| i + 1);
+        let end = chars[at..]
+            .iter()
+            .position(|c| c.is_whitespace())
+            .map_or(chars.len(), |i| at + i);
+        Some(chars[start..end].iter().collect())
+    }
+
+    /// Option-click: open the file under the pointer. False, with nothing
+    /// done, when there is none, so the click goes on as a plain one.
+    fn open_click(&mut self, x: u16, y: u16) -> bool {
+        let Some(id) = self.tabs[self.tab].layout.pane_at(x, y) else {
+            return false;
+        };
+        let Some(word) = self.word_at(id, x, y) else {
+            return false;
+        };
+        let remote = self.slots.get(&id).is_some_and(|s| s.pane.remote.is_some());
+        // The far server says nothing back, so only send what looks like a path.
+        let word = crate::open::clean(&word).to_string();
+        if remote && !word.contains(['/', '.']) {
+            return false;
+        }
+        match self.open_file(id, &word) {
+            Ok(_) => true,
+            Err(e) => {
+                crate::trace(|| format!("open {word}: {e}"));
+                false
+            }
+        }
     }
 
     fn close_pane(&mut self, id: PaneId) {
@@ -1571,6 +1691,10 @@ impl App {
                 Ok(String::new())
             }
             Cmd::ShowOptions { key, json } => self.show_options(key.as_deref(), json),
+            Cmd::OpenFile { target, path } => {
+                let id = self.pane_or_focus(target)?;
+                self.open_file(id, &path)
+            }
             Cmd::RespawnPane {
                 target,
                 kill,
@@ -2767,6 +2891,8 @@ impl App {
         }
 
         match ev.kind {
+            MouseEventKind::Down(MouseButton::Left)
+                if ev.modifiers.contains(KeyModifiers::ALT) && self.open_click(x, y) => {}
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(id) = self.tabs[self.tab].layout.pane_at(x, y) {
                     self.set_focus(id);
@@ -5183,6 +5309,109 @@ mod tests {
             .unwrap();
         assert!(a.copy.is_none());
         assert_eq!(a.paste_buffer, "on");
+    }
+
+    #[test]
+    fn an_option_click_on_a_path_opens_it_beside_the_pane_and_reuses_that_pane() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a_md, b_rs) = (dir.path().join("a.md"), dir.path().join("b.rs"));
+        std::fs::write(&a_md, "").unwrap();
+        std::fs::write(&b_rs, "").unwrap();
+        let (a_s, b_s) = (a_md.to_string_lossy(), b_rs.to_string_lossy());
+        let mut a = app_running(&format!("printf '`{a_s}`\\nsee {b_s}:12.\\n'; sleep 60"));
+        a.cfg
+            .open
+            .commands
+            .insert("*.md".into(), "sleep 60 #".into());
+        // Below, so the long temporary paths keep the width they were printed at.
+        a.cfg.open.placement = crate::config::Placement::Down;
+        let id = a.focus();
+        assert!(pump_until(&mut a, |a| a.slots[&id]
+            .pane
+            .screen()
+            .contents()
+            .contains(".rs")));
+        // Found again before each click: the split narrows the pane.
+        let at = |a: &App, needle: &str| {
+            let inner = a.inner(id, a.tabs[0].layout.rect_of(id).unwrap());
+            let text = a.slots[&id].pane.screen().contents();
+            let (row, line) = text
+                .lines()
+                .enumerate()
+                .find(|(_, l)| l.contains(needle))
+                .unwrap();
+            (
+                inner.x + line.find(needle).unwrap() as u16 + 2,
+                inner.y + row as u16,
+            )
+        };
+        let click = |a: &mut App, (x, y): (u16, u16), modifiers| {
+            a.on_mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: x,
+                row: y,
+                modifiers,
+            })
+            .unwrap();
+            a.on_mouse(MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                column: x,
+                row: y,
+                modifiers,
+            })
+            .unwrap();
+        };
+        let viewers = |a: &App| -> Vec<PaneId> {
+            let from = format!("%{id}");
+            a.tabs[0]
+                .layout
+                .ids()
+                .into_iter()
+                .filter(|v| a.slots[v].pane.options.get("@opened-from") == Some(&from))
+                .collect()
+        };
+
+        let p = at(&a, "a.md");
+        click(&mut a, p, KeyModifiers::NONE);
+        assert!(viewers(&a).is_empty(), "a plain click opened something");
+
+        let p = at(&a, "a.md");
+        click(&mut a, p, KeyModifiers::ALT);
+        let [v] = viewers(&a)[..] else {
+            panic!("no viewer")
+        };
+        let want = format!("sleep 60 # '{a_s}'");
+        assert_eq!(
+            a.slots[&v].pane.start_command.as_deref(),
+            Some(want.as_str())
+        );
+        assert_eq!(a.focus(), v);
+        let rect = |p| a.tabs[0].layout.rect_of(p).unwrap();
+        assert!(rect(v).y > rect(id).y, "not below");
+
+        let p = at(&a, "b.rs");
+        click(&mut a, p, KeyModifiers::ALT);
+        assert_eq!(viewers(&a), [v], "the second file got a pane of its own");
+        let want = format!("less -+F '{b_s}'");
+        assert_eq!(
+            a.slots[&v].pane.start_command.as_deref(),
+            Some(want.as_str())
+        );
+    }
+
+    #[test]
+    fn open_file_can_float_and_needs_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x.txt");
+        std::fs::write(&file, "").unwrap();
+        let mut a = app_running("sleep 60");
+        a.cfg.open.placement = crate::config::Placement::Float;
+        let id = a.focus();
+        assert!(a.open_file(id, "/no/such/file.md").is_err());
+        let v: PaneId = a.open_file(id, &file.to_string_lossy()).unwrap()[1..]
+            .parse()
+            .unwrap();
+        assert!(a.tabs[0].layout.is_floating(v));
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub mod line_edit;
 pub mod mac;
 pub mod migrate;
 pub mod onboarding;
+pub mod open;
 pub mod proto;
 pub mod pty;
 pub mod remote;
