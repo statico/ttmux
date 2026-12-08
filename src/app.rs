@@ -999,7 +999,8 @@ impl App {
             return None;
         }
         let pane = &mut self.slots.get_mut(&id)?.pane;
-        let line = pane.scrolled_off() as isize + (y - inner.y) as isize - pane.scroll as isize;
+        // Line 0 is the top of the live screen, history is negative.
+        let line = (y - inner.y) as isize - pane.scroll as isize;
         let (mut chars, _) = pane.line_chars(line)?;
         let mut at = (x - inner.x) as usize;
         // Rows before that wrapped into this one, then rows this wraps into.
@@ -1038,6 +1039,7 @@ impl App {
             return false;
         };
         let Some(word) = self.word_at(id, x, y) else {
+            crate::trace(|| format!("open: no word at {x},{y}"));
             return false;
         };
         let remote = self.slots.get(&id).is_some_and(|s| s.pane.remote.is_some());
@@ -5309,6 +5311,47 @@ mod tests {
             .unwrap();
         assert!(a.copy.is_none());
         assert_eq!(a.paste_buffer, "on");
+    }
+
+    #[test]
+    fn an_option_click_on_a_name_from_ls_opens_that_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["alpha.md", "beta.txt", "gamma.rs"] {
+            std::fs::write(dir.path().join(f), "").unwrap();
+        }
+        let d = dir.path().to_string_lossy();
+        let mut a = app_running(&format!("seq 200; cd '{d}' && ls; sleep 60"));
+        let id = a.focus();
+        assert!(pump_until(&mut a, |a| a.slots[&id]
+            .pane
+            .screen()
+            .contents()
+            .contains("gamma.rs")));
+        let inner = a.inner(id, a.tabs[0].layout.rect_of(id).unwrap());
+        let text = a.slots[&id].pane.screen().contents();
+        let (row, line) = text
+            .lines()
+            .enumerate()
+            .find(|(_, l)| l.contains("beta.txt"))
+            .unwrap();
+        let (x, y) = (
+            inner.x + line.find("beta.txt").unwrap() as u16 + 1,
+            inner.y + row as u16,
+        );
+        a.on_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::ALT,
+        })
+        .unwrap();
+        let opened: Vec<_> = a
+            .slots
+            .values()
+            .filter_map(|s| s.pane.start_command.clone())
+            .filter(|c| c.contains("beta.txt"))
+            .collect();
+        assert_eq!(opened.len(), 1, "{text:?} {opened:?}");
     }
 
     #[test]
