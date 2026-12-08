@@ -3,8 +3,8 @@
 ## Unreleased
 
 - Option-click a file path in a pane to open the file in a new pane beside
-  it (#11). `[open.commands]` gives a command for each file name pattern, for
-  example `glow` for Markdown, and `less` opens everything else.
+  it (#11). `[open.commands]` gives a command for each list of extensions, for
+  example `glow` for `.md`, and `default` (`less`) opens everything else.
   `open.placement` sets where the pane opens: beside the pane along its longer
   side, in a fixed direction, or floating. The next file from the same pane
   opens in the same new pane. In a `connect` pane, the far host opens the

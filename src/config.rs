@@ -676,18 +676,22 @@ pub enum Placement {
 #[serde(default, rename_all = "kebab-case")]
 pub struct Open {
     pub placement: Placement,
-    /// File name pattern -> shell command, with `{}` for the path. The
-    /// longest pattern that matches wins; with none, `less -+F {}`.
+    /// Extensions (`.md`, or `.ts,.js`) -> shell command, with `{}` for the
+    /// path. The longest extension that matches wins, then `default`.
     pub commands: BTreeMap<String, String>,
 }
 
-/// `*` is in the map, rather than only in the code, so the settings screen
+/// `default` is in the map, rather than only in the code, so the settings screen
 /// shows what opens a file and can change it.
 impl Default for Open {
     fn default() -> Self {
         Open {
             placement: Placement::default(),
-            commands: [("*".to_string(), crate::open::FALLBACK.to_string())].into(),
+            commands: [(
+                crate::open::DEFAULT.to_string(),
+                crate::open::FALLBACK.to_string(),
+            )]
+            .into(),
         }
     }
 }

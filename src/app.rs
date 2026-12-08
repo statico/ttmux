@@ -5322,7 +5322,7 @@ mod tests {
         a.cfg
             .open
             .commands
-            .insert("*.md".into(), "sleep 60 #".into());
+            .insert(".md".into(), "sleep 60 #".into());
         // Below, so the long temporary paths keep the width they were printed at.
         a.cfg.open.placement = crate::config::Placement::Down;
         let id = a.focus();

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Open;
 
-/// The command when no pattern matches. `-+F` undoes a `-F` in `$LESS`,
+/// The command when nothing matches and there is no `default`. `-+F` undoes a `-F` in `$LESS`,
 /// which would quit at once on a short file and close the pane with it.
 pub const FALLBACK: &str = "less -+F {}";
 
@@ -52,9 +52,38 @@ pub fn resolve(word: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
-/// The shell command that opens `path`: the longest pattern that matches the
-/// file's name wins, and `{}` is the quoted path. With no `{}`, the path goes
-/// on the end.
+/// The key for files that no extension matches.
+pub const DEFAULT: &str = "default";
+
+/// How well `key`, a list of extensions like `.ts,.js`, fits the file
+/// `name`: the length of the longest one it ends with, so `.test.ts` beats
+/// `.ts`.
+pub fn fit(key: &str, name: &str) -> Option<usize> {
+    let name = name.to_ascii_lowercase();
+    key.split(',')
+        .map(str::trim)
+        .filter(|e| e.len() > 1 && e.starts_with('.'))
+        .filter(|e| name.ends_with(&e.to_ascii_lowercase()))
+        .map(str::len)
+        .max()
+}
+
+/// Typed extensions as a key: `md, Markdown` is `.md,.markdown`.
+pub fn extensions(text: &str) -> String {
+    if text.trim() == DEFAULT {
+        return DEFAULT.into();
+    }
+    text.split([',', ' '])
+        .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|e| !e.is_empty())
+        .map(|e| format!(".{e}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The shell command that opens `path`: the best-fitting extension wins,
+/// then `default`. `{}` is the quoted path; with no `{}`, the path goes on
+/// the end.
 pub fn command_for(cfg: &Open, path: &Path) -> String {
     let name = path
         .file_name()
@@ -63,9 +92,11 @@ pub fn command_for(cfg: &Open, path: &Path) -> String {
     let template = cfg
         .commands
         .iter()
-        .filter(|(pat, _)| glob(pat, &name))
-        .max_by_key(|(pat, _)| pat.len())
-        .map_or(FALLBACK, |(_, cmd)| cmd.as_str());
+        .filter_map(|(k, c)| fit(k, &name).map(|n| (n, c)))
+        .max_by_key(|(n, _)| *n)
+        .map(|(_, c)| c)
+        .or(cfg.commands.get(DEFAULT))
+        .map_or(FALLBACK, |c| c.as_str());
     let q = quote(&path.to_string_lossy());
     if template.contains("{}") {
         template.replace("{}", &q)
@@ -77,29 +108,6 @@ pub fn command_for(cfg: &Open, path: &Path) -> String {
 /// `'…'` for `sh`. The path came from a pane's output, so it is untrusted.
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
-}
-
-/// A shell glob with `*`, `?` and one `{a,b}` group.
-pub fn glob(pat: &str, name: &str) -> bool {
-    if let (Some(open), Some(close)) = (pat.find('{'), pat.find('}')) {
-        if open < close {
-            let (head, tail) = (&pat[..open], &pat[close + 1..]);
-            return pat[open + 1..close]
-                .split(',')
-                .any(|alt| glob(&format!("{head}{alt}{tail}"), name));
-        }
-    }
-    wild(pat.as_bytes(), name.as_bytes())
-}
-
-fn wild(p: &[u8], s: &[u8]) -> bool {
-    match (p.first(), s.first()) {
-        (None, _) => s.is_empty(),
-        (Some(b'*'), _) => wild(&p[1..], s) || (!s.is_empty() && wild(p, &s[1..])),
-        (Some(b'?'), Some(_)) => wild(&p[1..], &s[1..]),
-        (Some(a), Some(b)) if a == b => wild(&p[1..], &s[1..]),
-        _ => false,
-    }
 }
 
 #[cfg(test)]
@@ -116,23 +124,26 @@ mod tests {
     }
 
     #[test]
-    fn patterns_take_stars_and_one_brace_group() {
-        assert!(glob("*.md", "plan.md"));
-        assert!(!glob("*.md", "plan.mdx"));
-        assert!(glob("*.{js,ts}", "app.ts"));
-        assert!(!glob("*.{js,ts}", "app.rs"));
-        assert!(glob("*", "Makefile"));
-        assert!(glob("Makefile", "Makefile"));
-        assert!(glob("?.c", "a.c"));
+    fn extensions_match_the_end_of_the_name() {
+        assert_eq!(fit(".md", "plan.md"), Some(3));
+        assert_eq!(fit(".md", "PLAN.MD"), Some(3));
+        assert_eq!(fit(".md", "plan.mdx"), None);
+        assert_eq!(fit(".ts,.js", "app.js"), Some(3));
+        assert_eq!(fit(".ts, .test.ts", "a.test.ts"), Some(8));
+        assert_eq!(fit(DEFAULT, "a.md"), None);
+        assert_eq!(extensions("md, .Markdown"), ".md,.markdown");
+        assert_eq!(extensions("ts js"), ".ts,.js");
+        assert_eq!(extensions(" default "), DEFAULT);
     }
 
     #[test]
-    fn the_longest_matching_pattern_picks_the_command() {
+    fn the_best_fitting_extension_picks_the_command() {
         let cfg = Open {
             commands: [
-                ("*", "cat"),
-                ("*.md", "glow -p {}"),
-                ("*.{js,ts}", "vim -R {}"),
+                ("default", "cat"),
+                (".md", "glow -p {}"),
+                (".ts,.js", "vim -R {}"),
+                (".test.ts", "bat {}"),
             ]
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .into(),
@@ -140,9 +151,17 @@ mod tests {
         };
         assert_eq!(command_for(&cfg, Path::new("/d/a.md")), "glow -p '/d/a.md'");
         assert_eq!(command_for(&cfg, Path::new("/d/a.ts")), "vim -R '/d/a.ts'");
-        assert_eq!(command_for(&cfg, Path::new("/d/a.rs")), "cat '/d/a.rs'");
         assert_eq!(
-            command_for(&Open::default(), Path::new("/d/it's.txt")),
+            command_for(&cfg, Path::new("/d/a.test.ts")),
+            "bat '/d/a.test.ts'"
+        );
+        assert_eq!(command_for(&cfg, Path::new("/d/a.rs")), "cat '/d/a.rs'");
+        let none = Open {
+            commands: Default::default(),
+            ..Default::default()
+        };
+        assert_eq!(
+            command_for(&none, Path::new("/d/it's.txt")),
             r"less -+F '/d/it'\''s.txt'"
         );
     }

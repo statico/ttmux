@@ -61,65 +61,40 @@ const KEYS_PRESETS: &[&str] = &["vim", "tmux", "screen"];
 const TAB_NUMBER_KEYS: &[&str] = &["ctrl", "alt", "ctrl-shift", "off"];
 const PLACEMENTS: &[&str] = &["smart", "right", "left", "down", "up", "float"];
 
-/// File types the open picker offers, by name, so nobody has to know glob
-/// syntax to start.
-const FILE_TYPES: &[(&str, &str)] = &[
-    ("Markdown", "*.{md,markdown}"),
-    ("JSON", "*.json"),
-    ("YAML", "*.{yml,yaml}"),
-    ("TOML", "*.toml"),
-    ("CSV", "*.{csv,tsv}"),
-    ("Logs", "*.log"),
-    ("Text", "*.txt"),
-    (
-        "Code",
-        "*.{rs,go,py,js,ts,tsx,jsx,c,h,cpp,java,rb,sh,swift,kt}",
-    ),
-    ("Everything else", "*"),
-];
-
-/// Programs that show a file in a pane and stay open, and a file name each
-/// one is for (`*` for any). Only those on `$PATH` are offered.
+/// Programs that show a file in a pane and stay open, and the extension
+/// each one is for (empty for any). Only those on `$PATH` are offered.
 const VIEWERS: &[(&str, &str, &str)] = &[
-    ("glow", "glow -p {}", "x.md"),
-    ("mdcat", "mdcat -p {}", "x.md"),
-    ("jq", "jq -C . {} | less -R", "x.json"),
-    ("csvlens", "csvlens {}", "x.csv"),
-    ("vd", "vd {}", "x.csv"),
-    ("bat", "bat --paging=always {}", "*"),
-    ("less", open::FALLBACK, "*"),
-    ("vim", "vim -R {}", "*"),
-    ("nvim", "nvim -R {}", "*"),
-    ("hx", "hx {}", "*"),
-    ("micro", "micro {}", "*"),
-    ("nano", "nano -v {}", "*"),
-    ("emacs", "emacs -nw {}", "*"),
+    ("glow", "glow -p {}", ".md"),
+    ("mdcat", "mdcat -p {}", ".md"),
+    ("jq", "jq -C . {} | less -R", ".json"),
+    ("csvlens", "csvlens {}", ".csv"),
+    ("vd", "vd {}", ".csv"),
+    ("bat", "bat --paging=always {}", ""),
+    ("less", open::FALLBACK, ""),
+    ("vim", "vim -R {}", ""),
+    ("nvim", "nvim -R {}", ""),
+    ("hx", "hx {}", ""),
+    ("micro", "micro {}", ""),
+    ("nano", "nano -v {}", ""),
+    ("emacs", "emacs -nw {}", ""),
 ];
-
-/// What a pattern is called in the open section.
-fn file_type_name(pattern: &str) -> String {
-    FILE_TYPES
-        .iter()
-        .find(|(_, p)| *p == pattern)
-        .map_or(pattern.to_string(), |(n, _)| n.to_string())
-}
 
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
 }
 
-/// The commands to offer for `pattern`: programs for that kind of file
-/// first, then the ones for any file. `current` stays at the top.
-fn viewers_for(pattern: &str, current: Option<&str>) -> Vec<String> {
-    let specific = |sample: &str| sample != "*" && pattern != "*" && open::glob(pattern, sample);
+/// The commands to offer for `key`: programs for those extensions first,
+/// then the ones for any file. `current` stays at the top.
+fn viewers_for(key: &str, current: Option<&str>) -> Vec<String> {
+    let specific = |ext: &str| !ext.is_empty() && open::fit(key, &format!("x{ext}")).is_some();
     let mut out: Vec<String> = current.map(str::to_string).into_iter().collect();
     for pass in [true, false] {
         for (prog, cmd, sample) in VIEWERS {
             let fits = if pass {
                 specific(sample)
             } else {
-                *sample == "*"
+                sample.is_empty()
             };
             if fits && (*prog == "less" || on_path(prog)) && !out.iter().any(|c| c == cmd) {
                 out.push(cmd.to_string());
@@ -129,32 +104,13 @@ fn viewers_for(pattern: &str, current: Option<&str>) -> Vec<String> {
     out
 }
 
-/// What the user typed, as a pattern: `sql` and `.sql` mean `*.sql`.
-fn typed_pattern(text: &str) -> String {
-    let t = text.trim();
-    if t.contains(['*', '?', '{', '/']) {
-        t.to_string()
-    } else {
-        format!("*.{}", t.trim_start_matches('.'))
-    }
-}
-
 /// The rows of the open picker as (shown, value). Typed text that is not
 /// one of them is a row too, so anything can be written by hand.
-fn open_choices(
-    cfg: &Config,
-    pattern: Option<&str>,
-    cmds: &[String],
-    filter: &str,
-) -> Vec<(String, String)> {
+fn open_choices(pattern: Option<&str>, cmds: &[String], filter: &str) -> Vec<(String, String)> {
     let f = filter.trim().to_ascii_lowercase();
     let hit = |s: &str| f.is_empty() || s.to_ascii_lowercase().contains(&f);
     let mut out: Vec<(String, String)> = match pattern {
-        None => FILE_TYPES
-            .iter()
-            .filter(|(n, p)| !cfg.open.commands.contains_key(*p) && (hit(n) || hit(p)))
-            .map(|(n, p)| (format!("{n:<10}{p}"), p.to_string()))
-            .collect(),
+        None => vec![],
         Some(_) => cmds
             .iter()
             .filter(|c| hit(c))
@@ -163,11 +119,11 @@ fn open_choices(
     };
     if !f.is_empty() {
         let own = match pattern {
-            None => typed_pattern(filter),
+            None => open::extensions(filter),
             Some(_) => filter.trim().to_string(),
         };
         // Last, under the matches, so typing part of a name still picks it.
-        if !out.iter().any(|(_, v)| *v == own) {
+        if !own.is_empty() && !out.iter().any(|(_, v)| *v == own) {
             out.push((format!("use: {own}"), own));
         }
     }
@@ -399,7 +355,7 @@ fn fields(cfg: &Config, section: usize) -> Vec<Field> {
             kind: Kind::Text,
             value: format!("{p} → {c}"),
         }))
-        .chain([text_f("+ add a file type", "")])
+        .chain([text_f("+ add extensions", "")])
         .collect(),
         // The resolved map, not `cfg.keys`: the latter holds only overrides and
         // is empty by default.
@@ -1082,7 +1038,7 @@ impl Settings {
         mut filter: LineEdit,
         mut sel: usize,
     ) -> Outcome {
-        let choices = open_choices(cfg, pattern.as_deref(), &cmds, filter.text());
+        let choices = open_choices(pattern.as_deref(), &cmds, filter.text());
         if filter.key(ev) {
             sel = 0;
         } else {
@@ -1233,10 +1189,10 @@ impl Settings {
         } = &self.edit
         {
             let prompt = match pattern {
-                None => "file type: ".to_string(),
-                Some(p) => format!("open {} with: ", file_type_name(p)),
+                None => "extensions: ".to_string(),
+                Some(p) => format!("open {p} with: "),
             };
-            let items: Vec<String> = open_choices(cfg, pattern.as_deref(), cmds, filter.text())
+            let items: Vec<String> = open_choices(pattern.as_deref(), cmds, filter.text())
                 .into_iter()
                 .map(|(shown, _)| shown)
                 .collect();
@@ -1304,7 +1260,7 @@ impl Settings {
             Edit::Colour(_) => "↑↓←→ to pick, Tab for hex/RGB, Enter to accept, Esc to cancel",
             Edit::PickAction { .. } => "type to filter, ↑↓ to select, Enter to bind, Esc to cancel",
             Edit::PickOpen { pattern: None, .. } => {
-                "pick one or type an extension, Enter to pick, Esc to cancel"
+                "type extensions like md or ts,js, Enter to go on, Esc to cancel"
             }
             Edit::PickOpen { .. } => "pick one or type a command, {} is the file, Esc to cancel",
             Edit::None if self.focus == Focus::Sections => {
@@ -1328,7 +1284,7 @@ impl Settings {
                 // Key rows: `*` marks a binding the user changed, so preset
                 // defaults are still tellable at a glance.
                 "" if self.section == OPEN => match f.value.split_once('→') {
-                    Some((p, c)) => (file_type_name(p.trim()), c.trim().to_string()),
+                    Some((p, c)) => (p.trim().to_string(), c.trim().to_string()),
                     None => (f.value.clone(), String::new()),
                 },
                 "" => match f.value.split_once('→') {
@@ -2104,7 +2060,7 @@ mod tests {
     }
 
     #[test]
-    fn open_commands_are_picked_not_typed() {
+    fn open_commands_are_extensions_and_a_picked_program() {
         let (mut s, mut cfg) = (Settings::new(), Config::default());
         (s.section, s.focus) = (OPEN, Focus::Fields);
         let cmds = |cfg: &Config| {
@@ -2114,59 +2070,58 @@ mod tests {
                 .map(|(p, c)| format!("{p}={c}"))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(cmds(&cfg), ["*=less -+F {}"], "a default to start from");
-
-        // A file type from the list, then a program from the list.
-        s.on_key(c('a'), &mut cfg);
-        type_str(&mut s, &mut cfg, "mark");
-        s.on_key(k(KeyCode::Enter), &mut cfg);
-        assert!(
-            matches!(&s.edit, Edit::PickOpen { pattern: Some(p), .. } if p == "*.{md,markdown}")
+        assert_eq!(
+            cmds(&cfg),
+            ["default=less -+F {}"],
+            "a default to start from"
         );
+
+        // Extensions as typed, then a program from the list.
+        s.on_key(c('a'), &mut cfg);
+        type_str(&mut s, &mut cfg, "md, markdown");
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        assert!(matches!(&s.edit, Edit::PickOpen { pattern: Some(p), .. } if p == ".md,.markdown"));
         type_str(&mut s, &mut cfg, "less");
         assert_eq!(s.on_key(k(KeyCode::Enter), &mut cfg), Outcome::Apply);
-        assert_eq!(cmds(&cfg), ["*=less -+F {}", "*.{md,markdown}=less -+F {}"]);
-        assert_eq!(s.row, 2, "on the row just added");
+        assert_eq!(
+            cmds(&cfg),
+            [".md,.markdown=less -+F {}", "default=less -+F {}"]
+        );
+        assert_eq!(s.row, 1, "on the row just added");
 
-        // A typed extension and a typed command are taken as they are.
+        // A command not in the list is taken as typed.
         s.on_key(c('a'), &mut cfg);
         type_str(&mut s, &mut cfg, ".sql");
         s.on_key(k(KeyCode::Enter), &mut cfg);
         type_str(&mut s, &mut cfg, "pspg {}");
         s.on_key(k(KeyCode::Enter), &mut cfg);
-        assert!(cmds(&cfg).contains(&"*.sql=pspg {}".to_string()));
+        assert_eq!(cfg.open.commands[".sql"], "pspg {}");
 
         // Enter on a row picks a new command for it, the current one first.
-        s.row = 1;
+        s.row = 3;
         s.on_key(k(KeyCode::Enter), &mut cfg);
         assert!(matches!(&s.edit, Edit::PickOpen { cmds, .. } if cmds[0] == "less -+F {}"));
         type_str(&mut s, &mut cfg, "cat {}; read _");
         s.on_key(k(KeyCode::Enter), &mut cfg);
-        assert_eq!(cfg.open.commands["*"], "cat {}; read _");
+        assert_eq!(cfg.open.commands["default"], "cat {}; read _");
 
         // `d` deletes, and never the placement or the add row.
-        let n = cfg.open.commands.len();
         s.row = 1;
         assert_eq!(s.on_key(c('d'), &mut cfg), Outcome::Apply);
-        assert_eq!(cfg.open.commands.len(), n - 1);
-        for row in [0, n] {
+        assert_eq!(cmds(&cfg), [".sql=pspg {}", "default=cat {}; read _"]);
+        for row in [0, 3] {
             s.row = row;
             s.on_key(c('d'), &mut cfg);
         }
-        assert_eq!(cfg.open.commands.len(), n - 1);
+        assert_eq!(cfg.open.commands.len(), 2);
     }
 
     #[test]
-    fn the_file_type_list_hides_the_ones_already_set() {
-        let cfg = Config::default();
-        let shown: Vec<_> = open_choices(&cfg, None, &[], "")
-            .into_iter()
-            .map(|(_, v)| v)
-            .collect();
-        assert!(shown.contains(&"*.json".to_string()));
-        assert!(!shown.contains(&"*".to_string()));
-        assert_eq!(typed_pattern("sql"), "*.sql");
-        assert_eq!(typed_pattern("Makefile*"), "Makefile*");
+    fn the_programs_for_an_extension_come_first() {
+        assert_eq!(viewers_for(".md", Some("mine {}"))[0], "mine {}");
+        let any = viewers_for("default", None);
+        assert!(any.contains(&open::FALLBACK.to_string()));
+        assert!(!any.iter().any(|c| c.starts_with("jq ")), "{any:?}");
     }
 
     #[test]

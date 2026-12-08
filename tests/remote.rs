@@ -218,7 +218,7 @@ fn an_upgrade_here_connects_again() {
 #[test]
 fn opening_a_file_from_a_remote_pane_opens_it_over_there() {
     let path = std::env::var("PATH").unwrap();
-    let far = Session::start_with(path, "[open.commands]\n\"*.md\" = \"cat {}; sleep 60\"\n");
+    let far = Session::start_with(path, "[open.commands]\n\".md\" = \"cat {}; sleep 60\"\n");
     let bin = tempfile::tempdir().unwrap();
     let near = Session::start(fake_ssh(bin.path(), &far.sock));
     let docs = tempfile::tempdir().unwrap();
