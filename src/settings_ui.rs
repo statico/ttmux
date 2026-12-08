@@ -19,6 +19,7 @@ use crate::config::{
 };
 use crate::layout::Rect;
 use crate::line_edit::LineEdit;
+use crate::open;
 
 /// What the app should do once the overlay has handled an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,119 @@ const SPINNERS: &[&str] = &["none", "braille", "circle", "line", "dots"];
 const KEYS_PRESETS: &[&str] = &["vim", "tmux", "screen"];
 const TAB_NUMBER_KEYS: &[&str] = &["ctrl", "alt", "ctrl-shift", "off"];
 const PLACEMENTS: &[&str] = &["smart", "right", "left", "down", "up", "float"];
+
+/// File types the open picker offers, by name, so nobody has to know glob
+/// syntax to start.
+const FILE_TYPES: &[(&str, &str)] = &[
+    ("Markdown", "*.{md,markdown}"),
+    ("JSON", "*.json"),
+    ("YAML", "*.{yml,yaml}"),
+    ("TOML", "*.toml"),
+    ("CSV", "*.{csv,tsv}"),
+    ("Logs", "*.log"),
+    ("Text", "*.txt"),
+    (
+        "Code",
+        "*.{rs,go,py,js,ts,tsx,jsx,c,h,cpp,java,rb,sh,swift,kt}",
+    ),
+    ("Everything else", "*"),
+];
+
+/// Programs that show a file in a pane and stay open, and a file name each
+/// one is for (`*` for any). Only those on `$PATH` are offered.
+const VIEWERS: &[(&str, &str, &str)] = &[
+    ("glow", "glow -p {}", "x.md"),
+    ("mdcat", "mdcat -p {}", "x.md"),
+    ("jq", "jq -C . {} | less -R", "x.json"),
+    ("csvlens", "csvlens {}", "x.csv"),
+    ("vd", "vd {}", "x.csv"),
+    ("bat", "bat --paging=always {}", "*"),
+    ("less", open::FALLBACK, "*"),
+    ("vim", "vim -R {}", "*"),
+    ("nvim", "nvim -R {}", "*"),
+    ("hx", "hx {}", "*"),
+    ("micro", "micro {}", "*"),
+    ("nano", "nano -v {}", "*"),
+    ("emacs", "emacs -nw {}", "*"),
+];
+
+/// What a pattern is called in the open section.
+fn file_type_name(pattern: &str) -> String {
+    FILE_TYPES
+        .iter()
+        .find(|(_, p)| *p == pattern)
+        .map_or(pattern.to_string(), |(n, _)| n.to_string())
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+}
+
+/// The commands to offer for `pattern`: programs for that kind of file
+/// first, then the ones for any file. `current` stays at the top.
+fn viewers_for(pattern: &str, current: Option<&str>) -> Vec<String> {
+    let specific = |sample: &str| sample != "*" && pattern != "*" && open::glob(pattern, sample);
+    let mut out: Vec<String> = current.map(str::to_string).into_iter().collect();
+    for pass in [true, false] {
+        for (prog, cmd, sample) in VIEWERS {
+            let fits = if pass {
+                specific(sample)
+            } else {
+                *sample == "*"
+            };
+            if fits && (*prog == "less" || on_path(prog)) && !out.iter().any(|c| c == cmd) {
+                out.push(cmd.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// What the user typed, as a pattern: `sql` and `.sql` mean `*.sql`.
+fn typed_pattern(text: &str) -> String {
+    let t = text.trim();
+    if t.contains(['*', '?', '{', '/']) {
+        t.to_string()
+    } else {
+        format!("*.{}", t.trim_start_matches('.'))
+    }
+}
+
+/// The rows of the open picker as (shown, value). Typed text that is not
+/// one of them is a row too, so anything can be written by hand.
+fn open_choices(
+    cfg: &Config,
+    pattern: Option<&str>,
+    cmds: &[String],
+    filter: &str,
+) -> Vec<(String, String)> {
+    let f = filter.trim().to_ascii_lowercase();
+    let hit = |s: &str| f.is_empty() || s.to_ascii_lowercase().contains(&f);
+    let mut out: Vec<(String, String)> = match pattern {
+        None => FILE_TYPES
+            .iter()
+            .filter(|(n, p)| !cfg.open.commands.contains_key(*p) && (hit(n) || hit(p)))
+            .map(|(n, p)| (format!("{n:<10}{p}"), p.to_string()))
+            .collect(),
+        Some(_) => cmds
+            .iter()
+            .filter(|c| hit(c))
+            .map(|c| (c.clone(), c.clone()))
+            .collect(),
+    };
+    if !f.is_empty() {
+        let own = match pattern {
+            None => typed_pattern(filter),
+            Some(_) => filter.trim().to_string(),
+        };
+        // Last, under the matches, so typing part of a name still picks it.
+        if !out.iter().any(|(_, v)| *v == own) {
+            out.push((format!("use: {own}"), own));
+        }
+    }
+    out
+}
 
 /// How a field is edited.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,7 +399,7 @@ fn fields(cfg: &Config, section: usize) -> Vec<Field> {
             kind: Kind::Text,
             value: format!("{p} → {c}"),
         }))
-        .chain([text_f("add", "")])
+        .chain([text_f("+ add a file type", "")])
         .collect(),
         // The resolved map, not `cfg.keys`: the latter holds only overrides and
         // is empty by default.
@@ -560,6 +674,14 @@ enum Edit {
         filter: LineEdit,
         sel: usize,
     },
+    /// The open section's picker: a file type first (`pattern` is `None`),
+    /// then the command for it, from `cmds`.
+    PickOpen {
+        pattern: Option<String>,
+        cmds: Vec<String>,
+        filter: LineEdit,
+        sel: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -651,6 +773,12 @@ impl Settings {
             Edit::Capture => self.key_capture(ev, cfg),
             Edit::CaptureNew => self.key_capture_new(ev, cfg),
             Edit::PickAction { chord, filter, sel } => self.key_pick(ev, cfg, chord, filter, sel),
+            Edit::PickOpen {
+                pattern,
+                cmds,
+                filter,
+                sel,
+            } => self.key_pick_open(ev, cfg, pattern, cmds, filter, sel),
             Edit::None => self.key_normal(ev, cfg),
         }
     }
@@ -726,6 +854,10 @@ impl Settings {
                         self.edit = Edit::Colour(Box::new(Picker::new(&fs[self.row].value)))
                     }
                     Some(_) if self.section == KEYS => self.edit = Edit::Capture,
+                    Some(_) if self.section == OPEN => {
+                        let pattern = cfg.open.commands.keys().nth(self.row - 1).cloned();
+                        self.start_open_pick(cfg, pattern);
+                    }
                     Some(_) => self.edit = Edit::Buffer(LineEdit::new(fs[self.row].value.clone())),
                     None => {}
                 }
@@ -746,7 +878,7 @@ impl Settings {
                 self.error = None;
                 self.focus = Focus::Fields;
                 self.row = fs.len() - 1;
-                self.edit = Edit::Buffer(LineEdit::default());
+                self.start_open_pick(cfg, None);
             }
             KeyCode::Char('a') if self.section == KEYS => {
                 self.error = None;
@@ -810,16 +942,6 @@ impl Settings {
                         self.error = None;
                         let last = fields(cfg, self.section).len().saturating_sub(1);
                         match ev.code {
-                            // The commands are sorted by pattern, so the
-                            // edited one may have moved.
-                            KeyCode::Enter if self.section == OPEN => {
-                                let p = buf.text().split_once('→').map(|(p, _)| p.trim());
-                                if let Some(i) =
-                                    p.and_then(|p| cfg.open.commands.keys().position(|k| k == p))
-                                {
-                                    self.row = i + 1;
-                                }
-                            }
                             KeyCode::Tab | KeyCode::BackTab => self.focus = Focus::Sections,
                             KeyCode::Up => self.row = self.row.saturating_sub(1),
                             KeyCode::Down => self.row = (self.row + 1).min(last),
@@ -937,6 +1059,69 @@ impl Settings {
         Outcome::Continue
     }
 
+    /// Pick a file type to add (`None`), or a new command for `pattern`.
+    fn start_open_pick(&mut self, cfg: &Config, pattern: Option<String>) {
+        let cmds = match &pattern {
+            Some(p) => viewers_for(p, cfg.open.commands.get(p).map(String::as_str)),
+            None => vec![],
+        };
+        self.edit = Edit::PickOpen {
+            pattern,
+            cmds,
+            filter: LineEdit::default(),
+            sel: 0,
+        };
+    }
+
+    fn key_pick_open(
+        &mut self,
+        ev: KeyEvent,
+        cfg: &mut Config,
+        pattern: Option<String>,
+        cmds: Vec<String>,
+        mut filter: LineEdit,
+        mut sel: usize,
+    ) -> Outcome {
+        let choices = open_choices(cfg, pattern.as_deref(), &cmds, filter.text());
+        if filter.key(ev) {
+            sel = 0;
+        } else {
+            match ev.code {
+                KeyCode::Esc => {
+                    self.edit = Edit::None;
+                    return Outcome::Continue;
+                }
+                KeyCode::Up => sel = sel.saturating_sub(1),
+                KeyCode::Down => sel = (sel + 1).min(choices.len().saturating_sub(1)),
+                KeyCode::Enter => {
+                    let Some((_, v)) = choices.get(sel) else {
+                        return Outcome::Continue;
+                    };
+                    let Some(p) = pattern else {
+                        // A file type: now its command.
+                        self.start_open_pick(cfg, Some(v.clone()));
+                        return Outcome::Continue;
+                    };
+                    self.edit = Edit::None;
+                    self.error = None;
+                    cfg.open.commands.insert(p.clone(), v.clone());
+                    if let Some(i) = cfg.open.commands.keys().position(|k| *k == p) {
+                        self.row = i + 1;
+                    }
+                    return Outcome::Apply;
+                }
+                _ => {}
+            }
+        }
+        self.edit = Edit::PickOpen {
+            pattern,
+            cmds,
+            filter,
+            sel,
+        };
+        Outcome::Continue
+    }
+
     // ---------------------------------------------------------------- mouse
 
     pub fn on_mouse(&mut self, ev: MouseEvent, area: Rect, cfg: &mut Config) -> Outcome {
@@ -1038,7 +1223,24 @@ impl Settings {
         }
 
         if let Edit::PickAction { filter, sel, .. } = &self.edit {
-            self.draw_picker(buf, g.fields, filter, *sel, base);
+            let items = filtered_actions(filter.text());
+            draw_picker(buf, g.fields, "action: ", filter, &items, *sel, base);
+        } else if let Edit::PickOpen {
+            pattern,
+            cmds,
+            filter,
+            sel,
+        } = &self.edit
+        {
+            let prompt = match pattern {
+                None => "file type: ".to_string(),
+                Some(p) => format!("open {} with: ", file_type_name(p)),
+            };
+            let items: Vec<String> = open_choices(cfg, pattern.as_deref(), cmds, filter.text())
+                .into_iter()
+                .map(|(shown, _)| shown)
+                .collect();
+            draw_picker(buf, g.fields, &prompt, filter, &items, *sel, base);
         } else if let Edit::Colour(p) = &self.edit {
             let label = fields(cfg, self.section)
                 .get(self.row)
@@ -1101,11 +1303,15 @@ impl Settings {
             Edit::Buffer(_) => "type to edit, Enter, Tab or ↑↓ to keep, Esc to cancel",
             Edit::Colour(_) => "↑↓←→ to pick, Tab for hex/RGB, Enter to accept, Esc to cancel",
             Edit::PickAction { .. } => "type to filter, ↑↓ to select, Enter to bind, Esc to cancel",
+            Edit::PickOpen { pattern: None, .. } => {
+                "pick one or type an extension, Enter to pick, Esc to cancel"
+            }
+            Edit::PickOpen { .. } => "pick one or type a command, {} is the file, Esc to cancel",
             Edit::None if self.focus == Focus::Sections => {
                 "↑↓ to move, → to open, saved as you go, Esc to close"
             }
             Edit::None if self.section == OPEN => {
-                "↑↓ to move, Enter to change, a to add, d to delete, ← or Esc to go back"
+                "↑↓ to move, Enter to change, a to add, d to delete, Esc to go back"
             }
             Edit::None => "↑↓ to move, Enter to change, -/+ to step, ← or Esc to go back",
         }
@@ -1121,6 +1327,10 @@ impl Settings {
             let (label, mut value) = match f.label {
                 // Key rows: `*` marks a binding the user changed, so preset
                 // defaults are still tellable at a glance.
+                "" if self.section == OPEN => match f.value.split_once('→') {
+                    Some((p, c)) => (file_type_name(p.trim()), c.trim().to_string()),
+                    None => (f.value.clone(), String::new()),
+                },
                 "" => match f.value.split_once('→') {
                     Some((b, a)) => {
                         let b = b.trim();
@@ -1178,29 +1388,39 @@ impl Settings {
             }
         }
     }
+}
 
-    fn draw_picker(&self, buf: &mut Buffer, r: Rect, filter: &LineEdit, sel: usize, base: Style) {
-        put(
-            buf,
-            r.x,
-            r.y,
-            &format!("action: {}", filter.text()),
-            r.w,
-            base,
-        );
-        filter.draw_caret(buf, r.x + 8, r.y, r.right());
-        for (i, a) in filtered_actions(filter.text())
-            .iter()
-            .enumerate()
-            .take(r.h.saturating_sub(1) as usize)
-        {
-            let style = if i == sel {
-                base.add_modifier(Modifier::REVERSED)
-            } else {
-                base
-            };
-            put(buf, r.x, r.y + 1 + i as u16, a, r.w, style);
-        }
+/// A prompt with what was typed, and the choices under it.
+fn draw_picker(
+    buf: &mut Buffer,
+    r: Rect,
+    prompt: &str,
+    filter: &LineEdit,
+    items: &[String],
+    sel: usize,
+    base: Style,
+) {
+    put(
+        buf,
+        r.x,
+        r.y,
+        &format!("{prompt}{}", filter.text()),
+        r.w,
+        base,
+    );
+    let x = r.x + prompt.chars().count() as u16;
+    filter.draw_caret(buf, x, r.y, r.right());
+    for (i, a) in items
+        .iter()
+        .enumerate()
+        .take(r.h.saturating_sub(1) as usize)
+    {
+        let style = if i == sel {
+            base.add_modifier(Modifier::REVERSED)
+        } else {
+            base
+        };
+        put(buf, r.x, r.y + 1 + i as u16, a, r.w, style);
     }
 }
 
@@ -1786,7 +2006,8 @@ mod tests {
             let mut keys = vec![];
             leaf_keys(&top[table], "", &mut keys);
             let labels: Vec<&str> = fields(&cfg, section).iter().map(|f| f.label).collect();
-            for key in keys {
+            // Each open command is a row of its own, not a labelled one.
+            for key in keys.iter().filter(|k| !k.starts_with("commands.")) {
                 assert!(labels.contains(&key.as_str()), "[{table}] {key} has no row");
             }
         }
@@ -1883,7 +2104,7 @@ mod tests {
     }
 
     #[test]
-    fn open_commands_are_added_edited_and_deleted_in_their_rows() {
+    fn open_commands_are_picked_not_typed() {
         let (mut s, mut cfg) = (Settings::new(), Config::default());
         (s.section, s.focus) = (OPEN, Focus::Fields);
         let cmds = |cfg: &Config| {
@@ -1893,40 +2114,59 @@ mod tests {
                 .map(|(p, c)| format!("{p}={c}"))
                 .collect::<Vec<_>>()
         };
+        assert_eq!(cmds(&cfg), ["*=less -+F {}"], "a default to start from");
 
-        // `a` types a new row; one without an arrow is refused.
+        // A file type from the list, then a program from the list.
         s.on_key(c('a'), &mut cfg);
-        type_str(&mut s, &mut cfg, "*.md");
-        assert_eq!(s.on_key(k(KeyCode::Enter), &mut cfg), Outcome::Continue);
-        assert!(s.error.is_some());
-        type_str(&mut s, &mut cfg, " → glow -p {}");
-        assert_eq!(s.on_key(k(KeyCode::Enter), &mut cfg), Outcome::Apply);
-        s.on_key(c('a'), &mut cfg);
-        type_str(&mut s, &mut cfg, "*.{js,ts} → vim -R");
+        type_str(&mut s, &mut cfg, "mark");
         s.on_key(k(KeyCode::Enter), &mut cfg);
-        assert_eq!(cmds(&cfg), ["*.md=glow -p {}", "*.{js,ts}=vim -R"]);
+        assert!(
+            matches!(&s.edit, Edit::PickOpen { pattern: Some(p), .. } if p == "*.{md,markdown}")
+        );
+        type_str(&mut s, &mut cfg, "less");
+        assert_eq!(s.on_key(k(KeyCode::Enter), &mut cfg), Outcome::Apply);
+        assert_eq!(cmds(&cfg), ["*=less -+F {}", "*.{md,markdown}=less -+F {}"]);
         assert_eq!(s.row, 2, "on the row just added");
 
-        // Enter edits the whole row, pattern included.
+        // A typed extension and a typed command are taken as they are.
+        s.on_key(c('a'), &mut cfg);
+        type_str(&mut s, &mut cfg, ".sql");
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        type_str(&mut s, &mut cfg, "pspg {}");
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        assert!(cmds(&cfg).contains(&"*.sql=pspg {}".to_string()));
+
+        // Enter on a row picks a new command for it, the current one first.
         s.row = 1;
         s.on_key(k(KeyCode::Enter), &mut cfg);
-        for _ in 0.."*.md → glow -p {}".chars().count() {
-            s.on_key(k(KeyCode::Backspace), &mut cfg);
-        }
-        type_str(&mut s, &mut cfg, "*.markdown → cat");
+        assert!(matches!(&s.edit, Edit::PickOpen { cmds, .. } if cmds[0] == "less -+F {}"));
+        type_str(&mut s, &mut cfg, "cat {}; read _");
         s.on_key(k(KeyCode::Enter), &mut cfg);
-        assert_eq!(cmds(&cfg), ["*.markdown=cat", "*.{js,ts}=vim -R"]);
+        assert_eq!(cfg.open.commands["*"], "cat {}; read _");
 
         // `d` deletes, and never the placement or the add row.
-        s.row = 2;
+        let n = cfg.open.commands.len();
+        s.row = 1;
         assert_eq!(s.on_key(c('d'), &mut cfg), Outcome::Apply);
-        assert_eq!(cmds(&cfg), ["*.markdown=cat"]);
-        for row in [0, 2] {
+        assert_eq!(cfg.open.commands.len(), n - 1);
+        for row in [0, n] {
             s.row = row;
             s.on_key(c('d'), &mut cfg);
         }
-        assert_eq!(cmds(&cfg), ["*.markdown=cat"]);
-        assert_eq!(cfg.open.placement, Placement::Smart);
+        assert_eq!(cfg.open.commands.len(), n - 1);
+    }
+
+    #[test]
+    fn the_file_type_list_hides_the_ones_already_set() {
+        let cfg = Config::default();
+        let shown: Vec<_> = open_choices(&cfg, None, &[], "")
+            .into_iter()
+            .map(|(_, v)| v)
+            .collect();
+        assert!(shown.contains(&"*.json".to_string()));
+        assert!(!shown.contains(&"*".to_string()));
+        assert_eq!(typed_pattern("sql"), "*.sql");
+        assert_eq!(typed_pattern("Makefile*"), "Makefile*");
     }
 
     #[test]

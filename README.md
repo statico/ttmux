@@ -338,7 +338,7 @@ placement = "smart"          # smart | right | left | down | up | float
 [open.commands]
 "*.md" = "glow -p {}"
 "*.{js,ts}" = "vim -R {}"
-"*" = "less {}"
+"*" = "less -+F {}"
 
 # Overrides on top of the preset. "none" unbinds a key, and "command"
 # runs a scripting command each time the key is pressed.
@@ -392,8 +392,10 @@ files. When the click is not on a file, it is a plain click.
   wide pane and below a tall pane. `float` opens a floating pane.
 - The next file from the same pane opens in the same new pane.
 - You can change all of this in the Open section of the settings screen.
-  Each row there is `pattern → command`. Press <kbd>a</kbd> to add a row and
-  <kbd>d</kbd> to delete one.
+  Press <kbd>a</kbd> to add a file type, such as Markdown or JSON, then pick
+  a program for it. The list shows only the programs that you have, such as
+  `glow`, `bat`, `jq` and `vim`. You can also type your own extension or
+  command. Press <kbd>d</kbd> to delete a row.
 - In a pane from `connect`, the far host opens the file. It uses its own
   `[open]` settings and its own programs.
 
