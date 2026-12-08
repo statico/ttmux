@@ -11,6 +11,9 @@
   file with its own settings. You can set all of it in the Open section of
   the settings screen. `ttmux open-file PATH` does the same from a
   script. Thanks @cromedome for the idea and the design.
+- A new pane or tab starts its program at the size it shows at. Before, the
+  program started at 80×24 and got the real size a moment later. A program
+  that lays out its text only once, like `glow`, kept the wrong width.
 - The test suite runs its panes in `/bin/sh`, so `make check` passes with
   any login shell or prompt, such as powerlevel10k or fish (#12). Thanks
   @cromedome.

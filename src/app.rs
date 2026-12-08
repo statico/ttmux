@@ -671,11 +671,20 @@ impl App {
 
     // ------------------------------------------------------------- panes
 
-    fn spawn_pane(&mut self, cwd: Option<PathBuf>, command: Option<&str>) -> Result<PaneId> {
-        let id = self.next_id;
-        self.next_id += 1;
-        // Real size is pushed by sync_sizes once the layout knows about it.
-        let pane = self.start_pane(id, cwd, command, 80, 24)?;
+    /// Start pane `id`, already placed in this tab's layout, at the size it
+    /// shows at: a program that lays out once, like `glow`, never sees a
+    /// resize.
+    fn spawn_pane(
+        &mut self,
+        id: PaneId,
+        cwd: Option<PathBuf>,
+        command: Option<&str>,
+    ) -> Result<()> {
+        let r = self.tabs[self.tab]
+            .layout
+            .rect_of(id)
+            .map_or(Rect::new(0, 0, 80, 24), |o| self.inner(id, o));
+        let pane = self.start_pane(id, cwd, command, r.w.max(1), r.h.max(1))?;
         self.slots.insert(
             id,
             Slot {
@@ -685,7 +694,7 @@ impl App {
                 images: vec![],
             },
         );
-        Ok(id)
+        Ok(())
     }
 
     fn start_pane(
@@ -917,24 +926,35 @@ impl App {
             r.command(&argv);
             return Ok(None);
         }
-        self.split_here(Some(dir), command)
+        self.split_here(Some(dir), command, false)
     }
 
     /// `split` for a pane on this server. A `dir` of `None` splits along
     /// the pane's longer side.
-    fn split_here(&mut self, dir: Option<Dir>, command: Option<&str>) -> Result<Option<PaneId>> {
+    fn split_here(
+        &mut self,
+        dir: Option<Dir>,
+        command: Option<&str>,
+        float: bool,
+    ) -> Result<Option<PaneId>> {
         let cwd = self.focused_cwd();
         let near = self.focus();
-        let id = self.spawn_pane(cwd, command)?;
+        let id = self.next_id;
+        self.next_id += 1;
         let t = self.tab_mut();
         t.layout.set_zoom(None);
         if !t.layout.insert(id, Some(near), dir) {
-            // The pty is already running, so a refused split has to kill it or
-            // it lives on in `slots` with no tile: invisible and unkillable.
-            self.close_pane(id);
             self.note("no room to split");
             return Ok(None);
         }
+        if float {
+            t.layout.toggle_float(id);
+        }
+        if let Err(e) = self.spawn_pane(id, cwd, command) {
+            self.tab_mut().layout.remove(id);
+            return Err(e);
+        }
+        let t = self.tab_mut();
         t.last = Some(t.focus);
         t.focus = id;
         self.sync_sizes();
@@ -979,13 +999,9 @@ impl App {
             Down => Some(Dir::Down),
             Up => Some(Dir::Up),
         };
-        let Some(v) = self.split_here(dir, Some(&command))? else {
+        let Some(v) = self.split_here(dir, Some(&command), placement == Float)? else {
             bail!("no room beside %{id}");
         };
-        if placement == Float {
-            self.tab_mut().layout.toggle_float(v);
-            self.sync_sizes();
-        }
         if let Some(s) = self.slots.get_mut(&v) {
             s.pane.options.insert("@opened-from".into(), from);
         }
@@ -1110,7 +1126,8 @@ impl App {
         } else {
             self.focused_cwd()
         };
-        let id = self.spawn_pane(cwd, command)?;
+        let id = self.next_id;
+        self.next_id += 1;
         let mut layout = Layout::new(self.body());
         if self.cfg.general.free_mode {
             layout.set_mode(Mode::Free);
@@ -1123,7 +1140,13 @@ impl App {
             last: None,
             renamed: false,
         });
+        let before = self.tab;
         self.tab = self.tabs.len() - 1;
+        if let Err(e) = self.spawn_pane(id, cwd, command) {
+            self.tabs.pop();
+            self.tab = before;
+            return Err(e);
+        }
         self.sync_sizes();
         Ok(())
     }
@@ -5311,6 +5334,19 @@ mod tests {
             .unwrap();
         assert!(a.copy.is_none());
         assert_eq!(a.paste_buffer, "on");
+    }
+
+    #[test]
+    fn a_pane_starts_at_the_size_it_shows_at() {
+        // `glow` lays out once, so the size it starts with is the one it keeps.
+        let mut a = app_running("sleep 60");
+        let id = a.next_id;
+        a.next_id += 1;
+        assert!(a.tab_mut().layout.insert(id, None, Some(Dir::Right)));
+        a.spawn_pane(id, None, None).unwrap();
+        let inner = a.inner(id, a.tabs[0].layout.rect_of(id).unwrap());
+        let pane = &a.slots[&id].pane;
+        assert_eq!((pane.cols, pane.rows), (inner.w, inner.h));
     }
 
     #[test]
