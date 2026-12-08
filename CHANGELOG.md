@@ -14,6 +14,9 @@
 - A new pane or tab starts its program at the size it shows at. Before, the
   program started at 80×24 and got the real size a moment later. A program
   that lays out its text only once, like `glow`, kept the wrong width.
+- A pane that runs a command adds `-+F` to `$LESS`. Before, a `-F` there
+  made `less`, and `glow -p` with it, quit on a short file and close the
+  pane at once.
 - The test suite runs its panes in `/bin/sh`, so `make check` passes with
   any login shell or prompt, such as powerlevel10k or fish (#12). Thanks
   @cromedome.

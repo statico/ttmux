@@ -490,6 +490,18 @@ impl Pane {
                 None => cmd.env_remove(k),
             }
         }
+        // The pane closes when its command ends, so a `-F` in `$LESS` would
+        // close it at once on a short file: `glow -p` and `less` both.
+        if command.is_some() {
+            let less = match env.iter().find(|(k, _)| k == "LESS") {
+                Some((_, v)) => v.clone(),
+                None => std::env::var("LESS").ok(),
+            };
+            cmd.env(
+                "LESS",
+                format!("{} -+F", less.unwrap_or_default()).trim_start(),
+            );
+        }
         let mut pane = Pane::spawn_cmd(id, cmd, cfg.general.scrollback, cols, rows)?;
         pane.start_dir = cwd;
         pane.start_command = command.map(String::from);
@@ -1291,6 +1303,19 @@ mod tests {
             .screen()
             .contents()
             .contains("[|b]")));
+    }
+
+    #[test]
+    fn a_command_pane_keeps_less_from_quitting_on_a_short_file() {
+        let mut cfg = Config::default();
+        cfg.general.shell = "/bin/sh".into();
+        let env = [("LESS".into(), Some("-FRi".into()))];
+        let mut p =
+            Pane::spawn(1, &cfg, None, Some("printf '[%s]' \"$LESS\""), 40, 4, &env).unwrap();
+        assert!(pump_until(&mut p, |p| p
+            .screen()
+            .contents()
+            .contains("[-FRi -+F]")));
     }
 
     #[test]
