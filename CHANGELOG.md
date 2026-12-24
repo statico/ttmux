@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.1 — 2026-12-23
 
 - Drag a pane by its title onto a tab in the status bar to move it into that
   tab. Drop it between two tabs, where a `|` shows, or past the last one, to
