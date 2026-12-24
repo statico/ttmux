@@ -925,6 +925,14 @@ impl Layout {
         self.drag = None;
     }
 
+    /// The pane being moved by a drag, tiled or floating, and where the
+    /// pointer has it.
+    pub fn dragged_pane(&self) -> Option<(PaneId, (u16, u16))> {
+        self.drag
+            .filter(|d| matches!(d.kind, DragKind::Move | DragKind::Grab))
+            .map(|d| (d.id, d.at))
+    }
+
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }

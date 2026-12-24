@@ -330,6 +330,15 @@ struct Copy {
     edge: Option<(u16, u16, Instant)>,
 }
 
+/// Where a pane dragged onto the status bar would go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabDrop {
+    /// Into this tab, next to its focused pane.
+    Into(usize),
+    /// Into a new tab of its own, at this position.
+    New(usize),
+}
+
 /// What a rename prompt is about to name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rename {
@@ -2876,6 +2885,44 @@ impl App {
         self.tab_grab = Some(to);
     }
 
+    /// What letting go of the dragged pane at (x, y) would do, when that is
+    /// on a status row that lists tabs.
+    fn tab_drop(&self, x: u16, y: u16) -> Option<TabDrop> {
+        let layout = &self.tabs[self.tab].layout;
+        layout.dragged_pane()?;
+        let mut tabs = self.tab_hits.iter().filter(|(_, row, _)| *row == y);
+        let (first, _, start) = tabs.clone().next()?;
+        let (last, ..) = tabs.clone().next_back()?;
+        let drop = match tabs.find(|(_, _, r)| r.contains(&x)) {
+            // A label is padded with a space at each end. Those belong to the
+            // gap, so that there is one to aim at between two tabs.
+            Some((i, _, r)) if x == r.start => TabDrop::New(*i),
+            Some((i, _, r)) if x + 1 == r.end => TabDrop::New(i + 1),
+            Some((i, ..)) => TabDrop::Into(*i),
+            None if x < start.start => TabDrop::New(*first),
+            None => TabDrop::New(last + 1),
+        };
+        // The hitboxes are the last frame's, and a tab may have closed since.
+        let moves = match drop {
+            TabDrop::Into(i) => i != self.tab && i < self.tabs.len(),
+            TabDrop::New(i) => layout.ids().len() > 1 && i <= self.tabs.len(),
+        };
+        moves.then_some(drop)
+    }
+
+    fn drop_pane(&mut self, id: PaneId, to: TabDrop) -> Result<()> {
+        match to {
+            TabDrop::Into(i) => self.move_pane_to_tab(id, i, false),
+            TabDrop::New(i) => {
+                self.break_pane(id)?;
+                let t = self.tabs.remove(self.tab);
+                self.tabs.insert(i, t);
+                self.tab = i;
+                Ok(())
+            }
+        }
+    }
+
     fn on_mouse(&mut self, ev: MouseEvent) -> Result<()> {
         if !self.cfg.general.mouse {
             return Ok(());
@@ -2899,8 +2946,11 @@ impl App {
             return Ok(());
         }
 
-        // Status rows: press a tab to select and grab it.
-        if self.status_rows().iter().any(|(r, _)| r.contains(x, y)) {
+        // Status rows: press a tab to select and grab it. A drag or a release
+        // here belongs to whatever was pressed, which may be a pane.
+        if !matches!(ev.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_))
+            && self.status_rows().iter().any(|(r, _)| r.contains(x, y))
+        {
             if let MouseEventKind::Down(MouseButton::Left) = ev.kind {
                 if let Some(i) = self
                     .tab_hits
@@ -2954,8 +3004,15 @@ impl App {
             }
             MouseEventKind::Up(_) => {
                 if self.tabs[self.tab].layout.dragging() {
+                    let held = self.tabs[self.tab].layout.dragged_pane();
+                    let drop = self.tab_drop(x, y);
                     self.tab_mut().layout.drag_end();
                     self.sync_sizes();
+                    if let (Some((id, _)), Some(to)) = (held, drop) {
+                        if let Err(e) = self.drop_pane(id, to) {
+                            self.note(format!("{e:#}"));
+                        }
+                    }
                 } else if self.copy.as_ref().is_some_and(|c| c.mouse) {
                     // A click without a drag selects nothing worth copying.
                     if self
@@ -3503,6 +3560,10 @@ impl App {
                     .collect();
                 let alerts = self.slots.values().filter(|s| s.state.is_alert()).count();
                 let custom = self.widget_output();
+                let drop = self.tabs[self.tab]
+                    .layout
+                    .dragged_pane()
+                    .and_then(|(_, (x, y))| Some((self.tab_drop(x, y)?, y)));
                 let ctx = status::Ctx {
                     session: &self.session,
                     mode: match self.tabs[self.tab].layout.mode {
@@ -3516,7 +3577,10 @@ impl App {
                     alerts,
                     message: self.message.as_ref().map(|(m, _)| m.as_str()),
                     pending_prefix: self.keys.pending(),
-                    grabbed: self.tab_grab,
+                    grabbed: match drop {
+                        Some((TabDrop::Into(i), _)) => Some(i),
+                        _ => self.tab_grab,
+                    },
                     custom: &custom,
                 };
                 for (r, bar) in rows {
@@ -3525,6 +3589,19 @@ impl App {
                             .into_iter()
                             .map(|(i, cols)| (i, r.y, cols)),
                     );
+                }
+                // Where a dragged pane would become a tab of its own.
+                if let Some((TabDrop::New(at), y)) = drop {
+                    let on = |i: usize| hits.iter().find(|(t, row, _)| *t == i && *row == y);
+                    let x = on(at).map(|(_, _, r)| r.start).or_else(|| {
+                        let (_, _, r) = on(at.checked_sub(1)?)?;
+                        Some(r.end - 1)
+                    });
+                    if let Some(x) = x {
+                        let st = &self.cfg.status;
+                        let style = Style::new().fg(st.accent.0).bg(st.bg.0);
+                        render::put_cell(buf, x, y, "|", style.add_modifier(Modifier::BOLD));
+                    }
                 }
             }
 
@@ -5095,6 +5172,176 @@ mod tests {
         a.on_mouse(mouse(MouseEventKind::Up(MouseButton::Left), last.end - 1))
             .unwrap();
         assert_eq!(a.tab_grab, None);
+    }
+
+    /// Tabs "aa", "bb" and "cc" with two panes in the first, and the focused
+    /// pane of the two held by its title.
+    fn app_holding_a_pane() -> (App, Terminal<TestBackend>, PaneId) {
+        let mut a = app();
+        a.dispatch(Action::NewTab).unwrap();
+        a.dispatch(Action::NewTab).unwrap();
+        a.select_tab(0);
+        a.dispatch(Action::Split(Dir::Right)).unwrap();
+        for (t, n) in a.tabs.iter_mut().zip(["aa", "bb", "cc"]) {
+            t.name = n.into();
+            t.renamed = true;
+        }
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        a.draw(&mut term, &mut FakeHost::default()).unwrap();
+        let id = a.focus();
+        let r = a.tabs[0].layout.rect_of(id).unwrap();
+        mouse_at(
+            &mut a,
+            MouseEventKind::Down(MouseButton::Left),
+            r.x + 2,
+            r.y,
+        );
+        assert!(a.tabs[0].layout.dragging());
+        (a, term, id)
+    }
+
+    fn mouse_at(a: &mut App, kind: MouseEventKind, column: u16, row: u16) {
+        a.on_mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+        .unwrap();
+    }
+
+    /// Drag the held pane to (x, y), and return that row as it is drawn.
+    fn hover(a: &mut App, term: &mut Terminal<TestBackend>, x: u16, y: u16) -> String {
+        mouse_at(a, MouseEventKind::Drag(MouseButton::Left), x, y);
+        a.draw(term, &mut FakeHost::default()).unwrap();
+        let buf = term.backend().buffer();
+        (0..80).map(|x| buf[(x, y)].symbol()).collect()
+    }
+
+    fn tab_names(a: &App) -> Vec<&str> {
+        a.tabs.iter().map(|t| t.name.as_str()).collect()
+    }
+
+    const RELEASE: MouseEventKind = MouseEventKind::Up(MouseButton::Left);
+
+    #[test]
+    fn letting_go_of_a_pane_on_its_own_tab_ends_the_drag_and_moves_nothing() {
+        let (mut a, _, id) = app_holding_a_pane();
+        let (_, row, r) = a.tab_hits[0].clone();
+        mouse_at(&mut a, RELEASE, r.start + 1, row);
+        assert!(!a.tabs[0].layout.dragging());
+        assert_eq!(a.tabs[0].layout.ids().len(), 2);
+        assert_eq!((a.tab, a.focus()), (0, id));
+    }
+
+    #[test]
+    fn a_copy_drag_let_go_over_the_status_bar_still_copies() {
+        let mut a = app_running("echo hello; sleep 60");
+        a.cfg.general.copy_mode = true;
+        let row = a.status_rows()[0].0.y;
+        let id = a.focus();
+        let inner = a.inner(id, a.tabs[0].layout.rect_of(id).unwrap());
+        mouse_at(
+            &mut a,
+            MouseEventKind::Down(MouseButton::Left),
+            inner.x,
+            inner.y + 1,
+        );
+        assert!(a.copy.is_some());
+        mouse_at(&mut a, RELEASE, inner.x, row);
+        assert!(a.copy.is_none());
+    }
+
+    #[test]
+    fn a_pane_dropped_on_a_tab_moves_into_it() {
+        let (mut a, mut term, id) = app_holding_a_pane();
+        let (_, row, r) = a.tab_hits[1].clone();
+        hover(&mut a, &mut term, r.start + 1, row);
+        let lit = |x: u16| {
+            term.backend().buffer()[(x, row)]
+                .modifier
+                .contains(ratatui::style::Modifier::UNDERLINED)
+        };
+        assert!(lit(r.start + 1), "the tab under the pointer is marked");
+        assert!(!lit(a.tab_hits[2].2.start + 1), "and no other tab is");
+
+        mouse_at(&mut a, RELEASE, r.start + 1, row);
+        assert!(a.tabs[1].layout.ids().contains(&id));
+        assert_eq!(a.tabs[0].layout.ids().len(), 1);
+        assert_eq!((a.tab, a.focus()), (1, id));
+        assert!(a.tabs.iter().all(|t| !t.layout.dragging()));
+    }
+
+    #[test]
+    fn a_pane_dropped_between_two_tabs_becomes_a_tab_there() {
+        // Both cells of the gap, one from each tab's padding, mean the same.
+        for side in [0, 1] {
+            let (mut a, mut term, id) = app_holding_a_pane();
+            let (_, row, r) = a.tab_hits[1].clone();
+            let x = r.start - side;
+            let bar = hover(&mut a, &mut term, x, row);
+            assert!(bar.contains(" aa |bb  cc "), "{bar:?}");
+
+            mouse_at(&mut a, RELEASE, x, row);
+            assert_eq!(a.tabs.len(), 4);
+            assert_eq!(a.tabs[1].layout.ids(), [id]);
+            assert_eq!((tab_names(&a)[0], tab_names(&a)[2]), ("aa", "bb"));
+            assert_eq!((a.tab, a.focus()), (1, id));
+        }
+    }
+
+    #[test]
+    fn a_pane_dropped_past_the_tabs_becomes_the_last_tab() {
+        let (mut a, mut term, id) = app_holding_a_pane();
+        let (_, row, r) = a.tab_hits[2].clone();
+        let bar = hover(&mut a, &mut term, r.end + 1, row);
+        assert!(bar.contains(" aa  bb  cc|"), "{bar:?}");
+        mouse_at(&mut a, RELEASE, r.end + 1, row);
+        assert_eq!(a.tabs[3].layout.ids(), [id]);
+        assert_eq!(a.tab, 3);
+    }
+
+    #[test]
+    fn a_tabs_only_pane_has_no_new_tab_to_go_to_but_can_join_another() {
+        let (mut a, mut term, _) = app_holding_a_pane();
+        mouse_at(&mut a, RELEASE, 40, 10);
+        a.select_tab(1);
+        a.draw(&mut term, &mut FakeHost::default()).unwrap();
+        let id = a.focus();
+        let r = a.tabs[1].layout.rect_of(id).unwrap();
+        let press = MouseEventKind::Down(MouseButton::Left);
+
+        mouse_at(&mut a, press, r.x + 2, r.y);
+        let (_, row, last) = a.tab_hits[2].clone();
+        let bar = hover(&mut a, &mut term, last.end + 1, row);
+        assert!(bar.contains(" aa  bb  cc "), "{bar:?}");
+        mouse_at(&mut a, RELEASE, last.end + 1, row);
+        assert_eq!(tab_names(&a), ["aa", "bb", "cc"]);
+
+        mouse_at(&mut a, press, r.x + 2, r.y);
+        mouse_at(&mut a, RELEASE, last.start + 1, row);
+        assert_eq!(tab_names(&a), ["aa", "cc"]);
+        assert_eq!((a.tab, a.focus()), (1, id));
+    }
+
+    #[test]
+    fn a_floating_pane_can_be_dropped_on_a_tab_too() {
+        let (mut a, _, id) = app_holding_a_pane();
+        mouse_at(&mut a, RELEASE, 40, 10);
+        a.dispatch(Action::ToggleLayoutMode).unwrap();
+        a.set_focus(id);
+        a.tab_mut().layout.raise(id);
+        let r = a.tabs[0].layout.rect_of(id).unwrap();
+        mouse_at(
+            &mut a,
+            MouseEventKind::Down(MouseButton::Left),
+            r.x + 2,
+            r.y,
+        );
+        let (_, row, tab) = a.tab_hits[2].clone();
+        mouse_at(&mut a, RELEASE, tab.start + 1, row);
+        assert!(a.tabs[2].layout.ids().contains(&id));
+        assert_eq!(a.tab, 2);
     }
 
     #[test]

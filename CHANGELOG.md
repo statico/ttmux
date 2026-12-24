@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Drag a pane by its title onto a tab in the status bar to move it into that
+  tab. Drop it between two tabs, where a `|` shows, or past the last one, to
+  give it a new tab there.
+- A drag that ends over the status bar now ends. Before, the bar ignored the
+  release, so a pane, a divider or a copy-mode selection stayed held until
+  the next click.
+
 ## 1.4.0 — 2026-12-08
 
 - Option-click a file path in a pane to open the file in a new pane beside

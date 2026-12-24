@@ -32,7 +32,8 @@ pub struct Ctx<'a> {
     pub alerts: usize,
     pub message: Option<&'a str>,
     pub pending_prefix: bool,
-    /// The tab held down by the mouse, drawn lifted off the bar.
+    /// The tab held down by the mouse, or the one a dragged pane would drop
+    /// into, drawn lifted off the bar.
     pub grabbed: Option<usize>,
     /// What each custom widget last printed, by name. See [`crate::widget`].
     pub custom: &'a BTreeMap<String, String>,
