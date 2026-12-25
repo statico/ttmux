@@ -114,6 +114,7 @@
 - A command whose output goes to a program that stops early, such as
   `ttmux ls | head -1`, no longer panics.
 - A session ends at once when one of its clients is on a slow link.
+- A window that you resize while a client attaches is filled.
 
 ## 1.4.1 — 2026-12-23
 

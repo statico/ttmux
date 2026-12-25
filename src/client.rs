@@ -267,7 +267,6 @@ pub fn attach(session: &str, create: bool) -> Result<()> {
     };
 
     let cfg = Config::load(&crate::config::config_path()).unwrap_or_default();
-    let (cols, rows) = terminal::size().context("terminal size")?;
     setup(&cfg)?;
     let _guard = Guard;
     let (colours, no_kitty, typed) = probe_terminal();
@@ -277,6 +276,9 @@ pub fn attach(session: &str, create: bool) -> Result<()> {
         hook(info);
     }));
 
+    // Only now: nothing hears of a resize until `event::read` is running, and
+    // the probe can take half a second.
+    let (cols, rows) = terminal::size().context("terminal size")?;
     proto::write_msg(
         &mut sock,
         &ClientMsg::Hello {

@@ -9,6 +9,7 @@ use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 
 struct Harness {
     _child: Box<dyn portable_pty::Child + Send + Sync>,
+    master: Box<dyn portable_pty::MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     parser: vt100::Parser,
     rx: std::sync::mpsc::Receiver<Vec<u8>>,
@@ -89,6 +90,7 @@ impl Harness {
         Harness {
             cfg: cfg_path,
             writer: pair.master.take_writer().unwrap(),
+            master: pair.master,
             _child: child,
             parser: vt100::Parser::new(rows, cols, 0),
             rx,
@@ -900,6 +902,33 @@ fn footer(screen: &str) -> String {
         .unwrap_or_default()
         .trim()
         .to_string()
+}
+
+#[test]
+fn a_window_resized_while_the_terminal_is_being_asked_is_filled() {
+    let mut h = Harness::start(80, 24);
+    // Hold the answer back until the terminal is asked.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = vec![];
+    while !seen.windows(3).any(|w| w == b"\x1b[c") {
+        assert!(Instant::now() < deadline, "the terminal was never asked");
+        if let Ok(chunk) = h.rx.recv_timeout(Duration::from_millis(20)) {
+            h.parser.process(&chunk);
+            seen.extend(chunk);
+        }
+    }
+    let size = PtySize {
+        rows: 30,
+        cols: 100,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    h.master.resize(size).unwrap();
+    h.parser.screen_mut().set_size(30, 100);
+    h.send(b"\x1b[?62;22c");
+    h.wait_for("the status bar on the last row", |s| {
+        s.lines().nth(29).is_some_and(|l| l.contains("test"))
+    });
 }
 
 #[test]
