@@ -5692,6 +5692,27 @@ mod tests {
     }
 
     #[test]
+    fn docking_a_float_while_it_is_dragged_ends_the_drag() {
+        for toggle in [Action::ToggleFloat, Action::ToggleLayoutMode] {
+            let mut a = app();
+            a.dispatch(Action::Split(Dir::Right)).unwrap();
+            a.dispatch(toggle.clone()).unwrap();
+            let id = a.focus();
+            let r = a.tabs[0].layout.rect_of(id).unwrap();
+            let press = MouseEventKind::Down(MouseButton::Left);
+            mouse_at(&mut a, press, r.x + 3, r.y);
+            a.dispatch(toggle).unwrap();
+            mouse_at(&mut a, MouseEventKind::Drag(MouseButton::Left), 20, 5);
+            mouse_at(&mut a, RELEASE, 20, 5);
+
+            // It is a tile again, so its divider has to move.
+            let w = a.tabs[0].layout.rect_of(id).unwrap().w;
+            a.dispatch(Action::Resize(Dir::Left, 5)).unwrap();
+            assert_eq!(a.tabs[0].layout.rect_of(id).unwrap().w, w + 5);
+        }
+    }
+
+    #[test]
     fn a_floating_pane_can_be_dropped_on_a_tab_too() {
         let (mut a, _, id) = app_holding_a_pane();
         mouse_at(&mut a, RELEASE, 40, 10);

@@ -852,6 +852,14 @@ impl Layout {
         let Some(d) = self.drag.as_mut() else { return };
         d.at = (x, y);
         let d = *d;
+        // A key or a script can dock a float while it is held. A tile given a
+        // rect here would pass for a float ever after.
+        if matches!(d.kind, DragKind::Move | DragKind::Resize { .. })
+            && !self.rects.contains_key(&d.id)
+        {
+            self.drag = None;
+            return;
+        }
         match d.kind {
             DragKind::Move => {
                 let nx = (x as i32 - d.grab.0).max(0) as u16;

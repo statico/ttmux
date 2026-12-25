@@ -81,6 +81,7 @@
 - A pane title with a joined emoji no longer runs over the border.
 - A wide character beside a floating pane or a box no longer hides its edge.
 - A click under an open list or prompt no longer changes the focused pane or reaches the program there.
+- A floating pane that is docked while you drag it is let go.
 
 ## 1.4.1 — 2026-12-23
 
