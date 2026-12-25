@@ -15,6 +15,8 @@
 - Flags after `--` belong to the command being run, as API.md says.
   `ttmux split-window -- top -d 5` no longer loses the `-d`.
 - `last-window` goes back from a window you just opened.
+- `send-keys` knows the tmux key names `BSpace`, `BTab`, `DC`, `IC`, `NPage` and
+  `PPage`, and stacked modifiers such as `C-M-x`. Before, it typed them out.
 
 ## 1.4.1 — 2026-12-23
 

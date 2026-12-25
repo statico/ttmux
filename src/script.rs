@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use std::str::FromStr;
 
 use anyhow::{bail, Result};
-use crossterm::event::{KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::action::{Action, Dir};
 use crate::config::Chord;
@@ -1505,13 +1505,36 @@ impl Args {
 fn key_word(word: &str) -> Vec<KeyEvent> {
     // tmux spells modifiers `C-x` and `M-x`; ttmux spells them `ctrl+x`.
     // Both are accepted, so a script can be pasted from either world.
-    let spelled = match word.split_once('-') {
-        Some((m, rest)) if matches!(m, "C" | "M" | "S") && !rest.is_empty() => {
-            format!("{}+{rest}", m.to_ascii_lowercase())
-        }
-        _ => word.to_string(),
+    let (mut mods, mut key) = (KeyModifiers::NONE, word);
+    while let Some((m, rest)) = key.split_once('-').filter(|(_, rest)| !rest.is_empty()) {
+        mods |= match m {
+            "C" => KeyModifiers::CONTROL,
+            "M" => KeyModifiers::ALT,
+            "S" => KeyModifiers::SHIFT,
+            _ => break,
+        };
+        key = rest;
+    }
+    // tmux's own names for keys, matched exactly: `dc` is also a program.
+    let key = match key {
+        "BSpace" => "backspace",
+        "BTab" => "backtab",
+        "DC" => "delete",
+        "IC" => "insert",
+        "NPage" => "pagedown",
+        "PPage" => "pageup",
+        k => k,
     };
-    match Chord::from_str(&spelled) {
+    if !mods.is_empty() {
+        // As below, a letter keeps its case.
+        let mut one = key.chars();
+        let code = match (one.next(), one.next()) {
+            (Some(c), None) => Some(KeyCode::Char(c)),
+            _ => Chord::from_str(key).ok().map(|c| c.code),
+        };
+        return code.map_or_else(|| chars(word), |code| vec![KeyEvent::new(code, mods)]);
+    }
+    match Chord::from_str(key) {
         // A single character parses as a chord too, and as a name it would
         // lose its case: "A" must stay a capital A.
         Ok(c) if c.mods.is_empty() && word.chars().count() == 1 => chars(word),
@@ -1522,7 +1545,7 @@ fn key_word(word: &str) -> Vec<KeyEvent> {
 
 fn chars(text: &str) -> Vec<KeyEvent> {
     text.chars()
-        .map(|c| KeyEvent::new(crossterm::event::KeyCode::Char(c), KeyModifiers::NONE))
+        .map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
         .collect()
 }
 
@@ -1784,6 +1807,31 @@ mod tests {
             Cmd::Run(Action::SetPreset(Preset::MainVertical))
         );
         assert!(fails("select-layout sideways"));
+    }
+
+    #[test]
+    fn send_keys_knows_the_names_tmux_gives_keys() {
+        let ctrl_alt = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        for (word, code, mods) in [
+            ("BSpace", KeyCode::Backspace, KeyModifiers::NONE),
+            ("BTab", KeyCode::BackTab, KeyModifiers::NONE),
+            ("DC", KeyCode::Delete, KeyModifiers::NONE),
+            ("IC", KeyCode::Insert, KeyModifiers::NONE),
+            ("NPage", KeyCode::PageDown, KeyModifiers::NONE),
+            ("PPage", KeyCode::PageUp, KeyModifiers::NONE),
+            ("M-BSpace", KeyCode::Backspace, KeyModifiers::ALT),
+            ("C-M-x", KeyCode::Char('x'), ctrl_alt),
+            ("M-C-Left", KeyCode::Left, ctrl_alt),
+            // Alt and a capital is not alt and the small letter.
+            ("M-A", KeyCode::Char('A'), KeyModifiers::ALT),
+            ("C--", KeyCode::Char('-'), KeyModifiers::CONTROL),
+        ] {
+            assert_eq!(key_word(word), vec![KeyEvent::new(code, mods)], "{word}");
+        }
+        // Words that only look like one are still typed.
+        for word in ["C-", "M-x-y", "dc", "S-expression"] {
+            assert_eq!(key_word(word), chars(word), "{word}");
+        }
     }
 
     #[test]
