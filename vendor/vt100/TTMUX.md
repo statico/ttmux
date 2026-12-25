@@ -26,6 +26,8 @@ can fix what its panes run into. Changes from upstream:
   does not fit goes to scrollback, where the newest rows used to be cut off.
 - A resize that changes only the height leaves wrapped lines, and a line
   waiting to wrap, as they were.
+- `CSI n b` (REP) repeats the last character. ncurses draws a run of one
+  character with it.
 - SGR: underline styles (`4:0`–`4:5`, `21`), underline colour (`58`/`59`),
   strikethrough, blink, hidden, and colon-form colours (`38:2::r:g:b`).
   An unknown `58;…` no longer leaks its arguments as other attributes.

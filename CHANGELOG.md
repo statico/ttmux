@@ -174,6 +174,8 @@
   dropped and the rest of the line moved left.
 - Blank lines that scrolling, inserting or deleting opens have the current
   background colour. Before, vim with a coloured background left stripes.
+- Programs that repeat a character with `CSI b`, as newer versions of ncurses do
+  for long lines, draw all of it and not one character.
 
 ## 1.4.1 — 2026-12-23
 

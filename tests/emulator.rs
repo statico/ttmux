@@ -194,6 +194,20 @@ fn setting_a_scroll_region_homes_the_cursor() {
 }
 
 #[test]
+
+fn rep_repeats_the_last_character() {
+    // How ncurses draws a run of one character where terminfo has `rep`.
+    let p = screen("[-\x1b[9b]");
+    assert_eq!(p.screen().contents(), "[----------]");
+    let p = screen("\x1b(0q\x1b[3b\x1b(B|");
+    assert_eq!(p.screen().contents(), "────|");
+    // Nothing to repeat, and more than any screen holds.
+    assert_eq!(screen("\x1b[5b").screen().contents(), "");
+    let p = screen("x\x1b[65535b");
+    assert!(p.screen().contents().starts_with("xxx"));
+}
+
+#[test]
 fn extended_sgr_is_kept_on_the_cell() {
     let p =
         screen("\x1b[4:3;58:2::255:0:0;9;5;8mA\x1b[4:0;59;29;25;28;21mB\x1b[38:2::1:2:3;48;5;7mC");

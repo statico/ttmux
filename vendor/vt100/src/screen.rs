@@ -70,6 +70,8 @@ pub struct Screen {
     saved_attrs: crate::attrs::Attrs,
     charsets: Charsets,
     saved_charsets: Charsets,
+    /// The character `CSI b` repeats.
+    last_char: Option<char>,
 
     modes: u8,
     mouse_protocol_mode: MouseProtocolMode,
@@ -91,6 +93,7 @@ impl Screen {
             saved_attrs: crate::attrs::Attrs::default(),
             charsets: Charsets::default(),
             saved_charsets: Charsets::default(),
+            last_char: None,
 
             modes: 0,
             mouse_protocol_mode: MouseProtocolMode::default(),
@@ -822,6 +825,7 @@ impl Screen {
     }
 
     pub(crate) fn text(&mut self, mut c: char) {
+        self.last_char = Some(c);
         if ('`'..='~').contains(&c)
             && self.charsets.line_drawing[self.charsets.active]
         {
@@ -1279,6 +1283,17 @@ impl Screen {
     pub(crate) fn ech(&mut self, count: u16) {
         let attrs = self.attrs;
         self.grid_mut().erase_cells(count, attrs);
+    }
+
+    // CSI b
+    pub(crate) fn rep(&mut self, count: u16) {
+        let Some(c) = self.last_char else { return };
+        // A screen of it looks the same as any more.
+        let size = self.grid().size();
+        let screen = size.rows.saturating_mul(size.cols);
+        for _ in 0..count.min(screen) {
+            self.text(c);
+        }
     }
 
     // CSI d
