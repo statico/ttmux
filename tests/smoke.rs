@@ -634,6 +634,22 @@ fn help_for_a_session_command_does_not_run_it() {
 }
 
 #[test]
+fn kill_server_refuses_a_session_name() {
+    // An empty directory of sessions, so there is nothing to end here.
+    let dir = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))
+        .args(["kill-server", "-t", "work"])
+        .env("XDG_RUNTIME_DIR", dir.path())
+        .env("TTMUX_SOCKET", dir.path().join("nobody"))
+        .env("TTMUX_CONFIG", "/dev/null")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("unexpected argument -t"), "{out:?}");
+    assert!(!out.status.success());
+}
+
+#[test]
 fn the_cli_answers_without_a_terminal() {
     let run = |args: &[&str]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))

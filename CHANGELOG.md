@@ -166,6 +166,8 @@
   Before, it used the defaults and said nothing.
 - ttmux shows the first line of `[keys]` that it cannot use, at the start and when
   you reload the config.
+- `ttmux kill-server -t NAME` is an error. Before, it ignored the name and ended
+  every session.
 
 ## 1.4.1 — 2026-12-23
 

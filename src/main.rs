@@ -148,6 +148,8 @@ fn run() -> Result<ExitCode> {
         // Hidden: what `connect` runs on the far side of ssh.
         "proxy" => ttmux::remote::proxy()?,
         "kill-server" => {
+            // It ends them all, so a name given to it is a mistake.
+            target(&rest, &[])?;
             for (name, path) in ttmux::proto::list_sessions() {
                 if ttmux::proto::is_live(&path) {
                     ttmux::client::kill(&name)?;
