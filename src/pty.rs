@@ -1158,8 +1158,11 @@ mod tests {
         cmd.arg("-i");
         let mut p = Pane::spawn_cmd(1, cmd, 100, 80, 24).unwrap();
         assert!(pump_until(&mut p, |p| p.at_prompt()));
-        p.send(b"sleep 60\n");
-        assert!(pump_until(&mut p, |p| !p.at_prompt()));
+        // Not before the job is up: a ctrl-C while the shell is still starting
+        // it can be lost. The echo of the command does not say 42.
+        p.send(b"sh -c 'echo $((40+2)); sleep 60'\n");
+        assert!(pump_until(&mut p, |p| p.screen().contents().contains("42")));
+        assert!(!p.at_prompt());
         p.send(b"\x03");
         assert!(pump_until(&mut p, |p| p.at_prompt()));
         p.start_command = Some("claude".into());

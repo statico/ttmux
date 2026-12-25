@@ -1427,10 +1427,11 @@ mod tests {
         let c = with_effect(BarEffect::Starfield);
         let paint = |ms: u64| {
             let mut buf = buffer(80);
+            // Flat, or this would paint the stars of the real time as well.
             draw(
                 &mut buf,
                 Rect::new(0, 0, 80, 1),
-                &c,
+                &cfg(),
                 &bar_with(&[], &[], &[]),
                 &make_ctx(&[], &[]),
             );
