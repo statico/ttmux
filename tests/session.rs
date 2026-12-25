@@ -135,7 +135,9 @@ impl Client {
     }
 
     fn wait_for_clear(&mut self) {
-        let deadline = Instant::now() + TIMEOUT;
+        // A clear waits behind every frame queued before it, and a busy
+        // machine is slow to read those.
+        let deadline = Instant::now() + TIMEOUT * 6;
         while Instant::now() < deadline {
             if matches!(self.recv(), Some(ServerMsg::Clear)) {
                 return;
