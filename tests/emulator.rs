@@ -9,6 +9,20 @@ fn screen(bytes: &str) -> Parser {
 }
 
 #[test]
+fn the_line_drawing_character_set_draws_lines() {
+    // The top and side of a box, as ncurses sends them for xterm-256color.
+    let p = screen("\x1b(0lqqk\x1b(B lqqk\r\n\x1b(0x\x1b(B~x\x1b(0~");
+    assert_eq!(p.screen().contents(), "┌──┐ lqqk\n│~x·");
+    // As a VT100 has it: the set waits in G1, and SO and SI switch to it.
+    let p = screen("\x1b)0q\x0eq\x0fq");
+    assert_eq!(p.screen().contents(), "q─q");
+    // The set is saved with the cursor, and a full reset ends it.
+    let p = screen("\x1b(0\x1b7\x1b(Bq\x1b8\x1b[Cq");
+    assert_eq!(p.screen().contents(), "q─");
+    assert_eq!(screen("\x1b(0\x1bcq").screen().contents(), "q");
+}
+
+#[test]
 fn emoji_clusters_take_one_wide_cell() {
     for (text, cluster) in [
         ("a\u{26a0}\u{fe0f}b", "\u{26a0}\u{fe0f}"),

@@ -5,6 +5,8 @@ can fix what its panes run into. Changes from upstream:
 
 - Emoji clusters take the cells a modern terminal gives them: VS16
   (`⚠️`), ZWJ sequences, skin tones and flag pairs share one wide cell.
+- The line drawing character set (`ESC ( 0`, `ESC ) 0` with SO and SI) draws
+  lines, not the letters `lqqk`.
 - Lines scrolled off a region anchored at the top row go to scrollback,
   as in xterm, so apps that pin a footer with DECSTBM keep their history.
 - `CSI L`, `CSI M` and `ESC M` scroll nothing while the cursor is outside

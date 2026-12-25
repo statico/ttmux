@@ -168,6 +168,8 @@
   you reload the config.
 - `ttmux kill-server -t NAME` is an error. Before, it ignored the name and ended
   every session.
+- Boxes that programs draw with the line drawing characters of a terminal, such as
+  those of Python's curses, show as lines and not as letters like `lqqk`.
 
 ## 1.4.1 — 2026-12-23
 

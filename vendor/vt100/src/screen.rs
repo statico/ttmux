@@ -50,6 +50,16 @@ pub enum MouseProtocolEncoding {
     // Urxvt,
 }
 
+/// What the line drawing set shows for the characters from '`' to '~'.
+const LINE_DRAWING: &str = "◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·";
+
+/// Which of G0 and G1 hold the line drawing set, and which one is in use.
+#[derive(Copy, Clone, Debug, Default)]
+struct Charsets {
+    line_drawing: [bool; 2],
+    active: usize,
+}
+
 /// Represents the overall terminal state.
 #[derive(Clone, Debug)]
 pub struct Screen {
@@ -58,6 +68,8 @@ pub struct Screen {
 
     attrs: crate::attrs::Attrs,
     saved_attrs: crate::attrs::Attrs,
+    charsets: Charsets,
+    saved_charsets: Charsets,
 
     modes: u8,
     mouse_protocol_mode: MouseProtocolMode,
@@ -77,6 +89,8 @@ impl Screen {
 
             attrs: crate::attrs::Attrs::default(),
             saved_attrs: crate::attrs::Attrs::default(),
+            charsets: Charsets::default(),
+            saved_charsets: Charsets::default(),
 
             modes: 0,
             mouse_protocol_mode: MouseProtocolMode::default(),
@@ -695,11 +709,13 @@ impl Screen {
     fn save_cursor(&mut self) {
         self.grid_mut().save_cursor();
         self.saved_attrs = self.attrs;
+        self.saved_charsets = self.charsets;
     }
 
     fn restore_cursor(&mut self) {
         self.grid_mut().restore_cursor();
         self.attrs = self.saved_attrs;
+        self.charsets = self.saved_charsets;
     }
 
     fn set_mode(&mut self, mode: u8) {
@@ -805,7 +821,13 @@ impl Screen {
         true
     }
 
-    pub(crate) fn text(&mut self, c: char) {
+    pub(crate) fn text(&mut self, mut c: char) {
+        if ('`'..='~').contains(&c)
+            && self.charsets.line_drawing[self.charsets.active]
+        {
+            let i = c as usize - '`' as usize;
+            c = LINE_DRAWING.chars().nth(i).unwrap_or(c);
+        }
         if self.join_cluster(c) {
             return;
         }
@@ -1087,6 +1109,16 @@ impl Screen {
     // ESC 8
     pub(crate) fn decrc(&mut self) {
         self.restore_cursor();
+    }
+
+    // ESC ( and ESC )
+    pub(crate) fn designate_charset(&mut self, g: usize, charset: u8) {
+        self.charsets.line_drawing[g] = charset == b'0';
+    }
+
+    // SI and SO
+    pub(crate) fn shift_charset(&mut self, g: usize) {
+        self.charsets.active = g;
     }
 
     // ESC =
