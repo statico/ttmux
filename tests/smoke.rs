@@ -521,6 +521,18 @@ fn attaching_from_inside_a_pane_is_refused() {
 }
 
 #[test]
+fn a_help_flag_after_a_double_dash_is_for_the_command_being_run() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))
+        .args(["new-window", "--", "less", "--help"])
+        .env("TTMUX_CONFIG", "/tmp/ttmux-cli-test.toml")
+        .env("TTMUX_SOCKET", "/tmp/ttmux-cli-test-nobody.sock")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert_eq!(out.status.code(), Some(3), "printed ttmux's help: {text}");
+}
+
+#[test]
 fn the_cli_answers_without_a_terminal() {
     let run = |args: &[&str]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))

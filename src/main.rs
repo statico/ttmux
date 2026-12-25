@@ -221,10 +221,12 @@ fn check_nesting(session: &str) -> Result<()> {
 /// learns the API before anything is running.
 fn script_command(verb: &str, rest: Vec<String>) -> ExitCode {
     // `-h` is `--horizontal` to split-window and join-pane, so it only means
-    // help where the command does not claim it.
+    // help where the command does not claim it. Past a `--` it belongs to the
+    // program being run.
     let short_h = script::has_flag(verb, "-h");
     if rest
         .iter()
+        .take_while(|a| *a != "--")
         .any(|a| a == "--help" || (a == "-h" && !short_h))
     {
         if let Some(text) = script::help(verb) {

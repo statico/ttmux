@@ -1325,13 +1325,19 @@ pub fn parse(verb: &str, args: &[String]) -> Result<Cmd> {
 /// does not matter, which is how tmux behaves and what a script expects.
 struct Args {
     words: Vec<String>,
+    /// What follows a `--`, where nothing is a flag whatever it looks like.
+    after: Option<Vec<String>>,
 }
 
 impl Args {
     fn new(args: &[String]) -> Args {
-        Args {
-            words: args.to_vec(),
-        }
+        let mut words = args.to_vec();
+        let after = words.iter().position(|w| w == "--").map(|i| {
+            let after = words.split_off(i + 1);
+            words.pop();
+            after
+        });
+        Args { words, after }
     }
 
     /// True if any of `names` was present, removing it.
@@ -1432,13 +1438,9 @@ impl Args {
 
     /// The rest of the line as one shell command, or nothing. A leftover
     /// flag is a typo, not a program called `-x`; `--` lets one through.
-    fn command(mut self, verb: &str) -> Result<Option<String>> {
-        match self.words.first().map(String::as_str) {
-            Some("--") => {
-                self.words.remove(0);
-            }
-            Some(w) if w.starts_with('-') => bail!("{verb}: unexpected argument {w}"),
-            _ => {}
+    fn command(self, verb: &str) -> Result<Option<String>> {
+        if let Some(w) = self.words.first().filter(|w| w.starts_with('-')) {
+            bail!("{verb}: unexpected argument {w}");
         }
         let c = self.joined();
         Ok((!c.is_empty()).then_some(c))
@@ -1472,17 +1474,26 @@ impl Args {
         }
     }
 
+    /// The words left over. A `--` in the middle of them is part of the text,
+    /// as in `cargo test -- --nocapture`; one in front only ended the flags.
     fn rest(self) -> Vec<String> {
-        self.words
+        let mut words = self.words;
+        if let Some(after) = self.after {
+            if !words.is_empty() {
+                words.push("--".into());
+            }
+            words.extend(after);
+        }
+        words
     }
 
     fn joined(self) -> String {
-        self.words.join(" ")
+        self.rest().join(" ")
     }
 
     /// Reject leftovers, so a misspelled flag is an error and not silence.
     fn end(&self, verb: &str) -> Result<()> {
-        match self.words.first() {
+        match self.words.iter().chain(self.after.iter().flatten()).next() {
             Some(w) => bail!("{verb}: unexpected argument {w}"),
             None => Ok(()),
         }
@@ -1548,6 +1559,45 @@ mod tests {
                 KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
                 KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
             ]
+        );
+    }
+
+    #[test]
+    fn nothing_after_a_double_dash_is_a_flag() {
+        assert_eq!(
+            parsed("split-window -- top -d 5 -h"),
+            Cmd::Split {
+                target: None,
+                dir: Dir::Down,
+                command: Some("top -d 5 -h".into()),
+                detached: false,
+            }
+        );
+        assert_eq!(
+            parsed("new-window -d -- ssh -n host"),
+            Cmd::NewWindow {
+                name: None,
+                command: Some("ssh -n host".into()),
+                detached: true,
+            }
+        );
+        // The dashes end the flags; they are not text of their own.
+        assert_eq!(
+            parsed("send-keys -t %2 -- -l"),
+            Cmd::SendKeys {
+                target: Some(2),
+                keys: chars("-l"),
+            }
+        );
+        assert!(fails("kill-pane -- x"), "still one argument too many");
+        // Past the first word they belong to the command being run.
+        assert_eq!(
+            parsed("respawn-pane -k cargo test -- -k"),
+            Cmd::RespawnPane {
+                target: None,
+                kill: true,
+                command: Some("cargo test -- -k".into()),
+            }
         );
     }
 

@@ -12,6 +12,8 @@
   `move-window` and `list-panes` too.
 - Ctrl+\, Ctrl+], Ctrl+^ and Ctrl+_ reach the pane in a terminal without the
   kitty keyboard protocol. Before, they selected tabs 4 to 7.
+- Flags after `--` belong to the command being run, as API.md says.
+  `ttmux split-window -- top -d 5` no longer loses the `-d`.
 
 ## 1.4.1 — 2026-12-23
 
