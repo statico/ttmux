@@ -699,6 +699,10 @@ impl Pane {
                 }
             }
         }
+        if let Some(held) = self.scanner.overdue() {
+            got += held.len();
+            self.parser.process(&held);
+        }
         if got == 0 {
             return false;
         }
@@ -1394,6 +1398,26 @@ mod tests {
         assert!(p.take_images().is_empty());
         // And no part of the payload landed on the screen.
         assert!(!p.screen().contents().contains("PAYLOAD"));
+    }
+
+    #[test]
+    fn a_kitty_image_cut_short_does_not_hide_the_prompt() {
+        // ctrl-C on `kitten icat`: the chunk stops half way, and what comes
+        // next is not the rest of it but the shell's prompt.
+        let mut p = pane(
+            "printf '\\033_Ga=T,m=1;AAAA\\033\\\\\\033_Gm=1;BBBB\\033[1mprompt$ '; read x; \
+             printf '\\033_Ga=T;CCCC\\033\\\\'; sleep 60",
+            40,
+            10,
+        );
+        assert!(pump_until(&mut p, |p| p
+            .screen()
+            .contents()
+            .contains("prompt$")));
+        // Nor does it cost the next image.
+        p.send(b"\n");
+        assert!(pump_until(&mut p, |p| !p.images.borrow().is_empty()));
+        assert_eq!(p.take_images()[0].bytes, b"\x1b_Ga=T;CCCC\x1b\\");
     }
 
     #[test]

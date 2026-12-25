@@ -12,6 +12,7 @@
 //! - sixel:  `ESC P <params> q ... ESC \`
 
 use std::borrow::Cow;
+use std::time::{Duration, Instant};
 
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
@@ -91,13 +92,17 @@ enum State {
     Maybe,
     Body(Kind),
     /// A kitty chunk was cut by other output: what follows is that output
-    /// and then the chunk's base64 tail up to its ST.
-    Resync,
+    /// and then the chunk's base64 tail up to its ST. Since when.
+    Resync(Instant),
 }
 
 /// Longest `Resync` waits for the ST: a kitty chunk carries at most 4096
 /// bytes of payload, and a status line is well under the rest.
 const RESYNC_MAX: usize = 8192;
+/// And the longest it waits in time. The rest of a chunk another thread wrote
+/// into is right behind; that of a program stopped by ctrl-C never comes, and
+/// what is being held is the shell's prompt.
+const RESYNC_WAIT: Duration = Duration::from_millis(250);
 
 /// Resumable splitter: a sequence may be cut across any number of `feed`s.
 #[derive(Default)]
@@ -218,6 +223,19 @@ impl Scanner {
         Scanner::default()
     }
 
+    /// The output held back for the rest of a cut chunk, once that is not
+    /// coming. The image it belonged to is over, too.
+    pub fn overdue(&mut self) -> Option<Vec<u8>> {
+        match self.state {
+            State::Resync(since) if since.elapsed() >= RESYNC_WAIT => {
+                self.state = State::Ground;
+                self.chunks_dropped = false;
+                Some(std::mem::take(&mut self.buf))
+            }
+            _ => None,
+        }
+    }
+
     /// Split one read of pty output. Plain pieces borrow `input` where they
     /// can; only a candidate that spanned reads is copied.
     pub fn feed<'a>(&mut self, input: &'a [u8]) -> Vec<Piece<'a>> {
@@ -265,7 +283,7 @@ impl Scanner {
                         }
                     }
                 }
-                State::Resync => {
+                State::Resync(_) => {
                     self.buf.push(b);
                     let n = self.buf.len();
                     if self.buf.ends_with(b"\x1b\\") {
@@ -311,7 +329,7 @@ impl Scanner {
                         if chunked {
                             self.dropped = false;
                             self.buf = vec![ESC, b];
-                            self.state = State::Resync;
+                            self.state = State::Resync(Instant::now());
                             continue;
                         }
                         // vt100 gets the cancelled bytes and ignores them the

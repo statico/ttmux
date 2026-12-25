@@ -36,6 +36,7 @@
   every pane.
 - Making a pane shorter keeps the newest lines and the prompt on screen. The
   oldest go to scrollback. Before, the newest were deleted.
+- Ctrl+C in the middle of a kitty image no longer hides the prompt.
 
 ## 1.4.1 — 2026-12-23
 
