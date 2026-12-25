@@ -124,7 +124,8 @@ error.
 
 With `COMMAND`, the new pane runs it through your shell with `-c` instead of
 starting an interactive shell, as tmux does. The pane closes when the
-command exits. Put `--` before a command that starts with `-`.
+command exits. Give the flags before `COMMAND`: the words after it are its
+own. Put `--` before a command that starts with `-`.
 
 | Flag | Meaning |
 |---|---|

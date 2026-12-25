@@ -135,6 +135,9 @@
   on the first row of the screen, as in tmux and xterm.
 - `-h` or `--help` inside a value no longer prints help in place of running the
   command: `ttmux new-window df -h`, or `ttmux set-option KEY command split-window -h`.
+- `split-window`, `new-window` and `respawn-pane` leave the words after the command
+  to it, as tmux does. Before, `new-window tail -n 5 log` ran `tail log` in a window
+  named 5. Give ttmux's own flags before the command.
 
 ## 1.4.1 — 2026-12-23
 

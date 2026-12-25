@@ -991,6 +991,11 @@ pub fn parse(verb: &str, args: &[String]) -> Result<Cmd> {
         return parse(real, &all);
     }
     let mut a = Args::new(args);
+    // A COMMAND comes last and its flags are its own, as in tmux:
+    // `new-window tail -n 5 log` names no window.
+    if spec(verb).is_some_and(|s| s.args == "[COMMAND]") {
+        a.end_flags(leading_flags(verb, &a.words));
+    }
     // Only the commands that offer `--json` may eat it. Anywhere else it is
     // a stray word, and `end` has to still be able to see it and complain.
     let json = takes_json(verb) && a.flag(&["--json"]);
@@ -1355,6 +1360,19 @@ impl Args {
         Args { words, after }
     }
 
+    /// Read the words from `at` on as if a `--` stood before them.
+    fn end_flags(&mut self, at: usize) {
+        let mut tail = self.words.split_off(at);
+        if tail.is_empty() {
+            return;
+        }
+        if let Some(after) = self.after.take() {
+            tail.push("--".into());
+            tail.extend(after);
+        }
+        self.after = Some(tail);
+    }
+
     /// True if any of `names` was present, removing it.
     fn flag(&mut self, names: &[&str]) -> bool {
         match self.words.iter().position(|w| names.contains(&w.as_str())) {
@@ -1635,6 +1653,35 @@ mod tests {
                 target: None,
                 kill: true,
                 command: Some("cargo test -- -k".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_commands_own_flags_are_left_to_it() {
+        assert_eq!(
+            parsed("new-window -d tail -n 5 app.log"),
+            Cmd::NewWindow {
+                name: None,
+                command: Some("tail -n 5 app.log".into()),
+                detached: true,
+            }
+        );
+        assert_eq!(
+            parsed("split-window -t %2 ls -d -h"),
+            Cmd::Split {
+                target: Some(2),
+                dir: Dir::Down,
+                command: Some("ls -d -h".into()),
+                detached: false,
+            }
+        );
+        assert_eq!(
+            parsed("respawn-pane sort -k 2 f"),
+            Cmd::RespawnPane {
+                target: None,
+                kill: false,
+                command: Some("sort -k 2 f".into()),
             }
         );
     }
