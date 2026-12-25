@@ -373,7 +373,7 @@ interval = 60               # seconds between runs, 0 runs it once
 ```
 
 The command runs with `sh -c`, so pipes, globs, and `~` work. ttmux shows
-the first line of the output. ttmux also reads tmux markup such as
+the output on one line. ttmux also reads tmux markup such as
 `#[fg=red,bold]`, so a script for tmux `status-right` works without a change.
 
 A slow command does not stop the screen. The command runs in its own thread.

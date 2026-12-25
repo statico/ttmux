@@ -1,9 +1,9 @@
 //! Custom status widgets: a shell command whose output goes in the bar.
 //!
-//! Commands run on their own threads and the bar reads the last line each of
-//! them printed, so a slow script never stalls a frame. A widget that is
-//! still running when its next turn comes round is left alone: it falls
-//! behind rather than piling up.
+//! Commands run on their own threads and the bar reads what each of them
+//! printed last, so a slow script never stalls a frame. A widget that is
+//! still running when its next turn comes round is left alone, however long
+//! it takes: it falls behind rather than piling up.
 
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
@@ -12,11 +12,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::config::CustomWidget;
-
-/// How long a command gets before it is treated as hung. It keeps running --
-/// killing a process group here would be worse than a stale widget -- but its
-/// slot is freed so later runs are not blocked behind it forever.
-const HUNG: Duration = Duration::from_secs(30);
 
 struct Slot {
     cfg: CustomWidget,
@@ -82,7 +77,7 @@ impl Slot {
             return true;
         };
         if self.running.load(Ordering::SeqCst) {
-            return started.elapsed() >= HUNG;
+            return false;
         }
         // Zero is "once": having run at all is enough.
         self.cfg.interval > 0 && started.elapsed() >= Duration::from_secs(self.cfg.interval)
