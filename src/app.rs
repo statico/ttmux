@@ -2315,16 +2315,11 @@ impl App {
                     target: Rename::Pane(id),
                 }
             }
-            ScrollUp(n) => self.scroll(-(n as isize)),
-            ScrollDown(n) => self.scroll(n as isize),
-            ScrollTop => self.scroll(-1_000_000),
-            ScrollBottom => {
-                let id = self.focus();
-                if let Some(s) = self.slots.get_mut(&id) {
-                    s.pane.scroll_to_bottom();
-                }
-            }
-            CopyMode if !self.cfg.general.copy_mode => self.scroll(-10),
+            ScrollUp(n) => self.scroll(self.focus(), -(n as isize)),
+            ScrollDown(n) => self.scroll(self.focus(), n as isize),
+            ScrollTop => self.scroll(self.focus(), -1_000_000),
+            ScrollBottom => self.scroll(self.focus(), 1_000_000),
+            CopyMode if !self.cfg.general.copy_mode => self.scroll(self.focus(), -10),
             CopyMode => {
                 let id = self.focus();
                 self.leave_copy_mode_elsewhere(id);
@@ -2457,10 +2452,14 @@ impl App {
             .collect()
     }
 
-    fn scroll(&mut self, delta: isize) {
-        let id = self.focus();
+    fn scroll(&mut self, id: PaneId, delta: isize) {
         if let Some(s) = self.slots.get_mut(&id) {
+            let was = s.pane.scroll as isize;
             s.pane.scroll_by(delta);
+            // The copy cursor stays on its row of the view, as in tmux.
+            if let Some(c) = self.copy.as_mut().filter(|c| c.pane == id) {
+                c.cursor.0 += was - s.pane.scroll as isize;
+            }
         }
     }
 
@@ -3197,13 +3196,13 @@ impl App {
                     .is_some_and(|s| wants_mouse(s.pane.screen()));
                 if wants {
                     self.forward_mouse(ev);
-                } else if let Some(s) = over.and_then(|id| self.slots.get_mut(&id)) {
+                } else if let Some(id) = over {
                     let delta = if ev.kind == MouseEventKind::ScrollUp {
                         -3
                     } else {
                         3
                     };
-                    s.pane.scroll_by(delta);
+                    self.scroll(id, delta);
                 }
             }
             MouseEventKind::Moved if self.cfg.general.focus_follows_mouse => {
@@ -5633,6 +5632,27 @@ mod tests {
     }
 
     #[test]
+    fn a_message_shows_in_a_bar_without_the_message_widget() {
+        let mut a = app();
+        let mut bars = |header, footer: &[&str]| {
+            a.cfg.status.header.enabled = header;
+            a.cfg.status.footer.enabled = !footer.is_empty();
+            a.cfg.status.footer.right = footer.iter().map(|w| w.to_string()).collect();
+            a.run_line("display-message 'tests passed'");
+            let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            a.draw(&mut term, &mut FakeHost::default()).unwrap();
+            let screen = term.backend().to_string();
+            let rows = screen.lines().enumerate();
+            let on = rows.filter(|(_, l)| l.contains("tests passed"));
+            on.map(|(y, _)| y).collect::<Vec<_>>()
+        };
+        assert_eq!(bars(false, &["agents", "time"]), [23], "the default");
+        assert_eq!(bars(true, &["time"]), [23], "both rows");
+        assert_eq!(bars(true, &[]), [0], "the header alone");
+        assert_eq!(bars(true, &["message"]), [23], "a row with the widget");
+    }
+
+    #[test]
     fn a_selection_that_starts_on_half_a_wide_character_copies_all_of_it() {
         let mut a = app_running("printf '日本語'; sleep 60");
         assert!(pump_until(&mut a, |a| a.slots[&a.focus()]
@@ -6490,6 +6510,32 @@ mod tests {
     }
 
     #[test]
+    fn an_option_click_opens_a_name_with_wide_or_combining_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["日本.md", "cafe\u{301}.md"] {
+            std::fs::write(dir.path().join(f), "").unwrap();
+            let d = dir.path().to_string_lossy();
+            let mut a = app_running(&format!("cd '{d}' && echo {f} ok; sleep 60"));
+            let id = a.focus();
+            assert!(pump_until(&mut a, |a| a.slots[&id]
+                .pane
+                .screen()
+                .contents()
+                .contains("ok")));
+            let inner = a.inner(id, a.tabs[0].layout.rect_of(id).unwrap());
+            a.on_mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: inner.x + 1,
+                row: inner.y,
+                modifiers: KeyModifiers::ALT,
+            })
+            .unwrap();
+            let opened = |s: &Slot| s.pane.start_command.as_ref().is_some_and(|c| c.contains(f));
+            assert!(a.slots.values().any(opened), "{f}");
+        }
+    }
+
+    #[test]
     fn an_option_click_on_a_path_opens_it_beside_the_pane_and_reuses_that_pane() {
         let dir = tempfile::tempdir().unwrap();
         let (a_md, b_rs) = (dir.path().join("a.md"), dir.path().join("b.rs"));
@@ -6662,6 +6708,43 @@ mod tests {
         mouse_at(&mut a, MouseEventKind::Drag(left), inner.x + 9, inner.y);
         mouse_at(&mut a, RELEASE, inner.x + 9, inner.y);
         assert_eq!(a.paste_buffer.trim_end(), shown);
+    }
+
+    #[test]
+
+    fn the_copy_cursor_stays_in_a_view_that_the_wheel_or_a_key_scrolls() {
+        let mut a = app_running("seq 1 100; sleep 60");
+        a.cfg.general.copy_mode = true;
+        assert!(pump_until(&mut a, |a| a.slots[&a.focus()]
+            .pane
+            .screen()
+            .contents()
+            .contains("100")));
+        let id = a.focus();
+        let inner = a.inner(id, a.tabs[0].layout.rect_of(id).unwrap());
+        // The row of the view that the cursor is on.
+        let row = |a: &App| {
+            let p = &a.slots[&id].pane;
+            a.copy.as_ref().unwrap().cursor.0 - p.scrolled_off() as isize + p.scroll as isize
+        };
+        a.dispatch(Action::CopyMode).unwrap();
+        let start = row(&a);
+        a.on_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: inner.x,
+            row: inner.y,
+            modifiers: KeyModifiers::NONE,
+        })
+        .unwrap();
+        assert_eq!((a.slots[&id].pane.scroll, row(&a)), (3, start));
+        a.dispatch(Action::ScrollUp(5)).unwrap();
+        assert_eq!((a.slots[&id].pane.scroll, row(&a)), (8, start));
+        // The next key moves the cursor from there, and not the view.
+        a.on_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE))
+            .unwrap();
+        assert_eq!((a.slots[&id].pane.scroll, row(&a)), (8, start - 1));
+        a.dispatch(Action::ScrollBottom).unwrap();
+        assert_eq!((a.slots[&id].pane.scroll, row(&a)), (0, start - 1));
     }
 
     #[test]

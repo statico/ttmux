@@ -150,6 +150,8 @@
   you are looking at.
 - `last-w`, `next-w`, `previous-w` and `move-p` work as short forms.
 - Three recipes in `API.md` now do what they say when you run them in a pane.
+- In copy mode, the cursor stays in view when you scroll with the wheel or a
+  scroll key.
 
 ## 1.4.1 — 2026-12-23
 
