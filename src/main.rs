@@ -190,6 +190,12 @@ fn expand_verb(verb: &str) -> Result<String, String> {
         .chain(script::COMMANDS.iter().map(|c| c.name))
         .filter(|n| n.starts_with(verb))
         .collect();
+    // Second, so that `mov` stays `move-window` beside `move-pane`. An alias
+    // with no dash in it is a short form already.
+    if hits.is_empty() {
+        let long = script::ALIASES.iter().map(|(a, _, _)| *a);
+        hits.extend(long.filter(|a| a.contains('-') && a.starts_with(verb)));
+    }
     hits.sort();
     hits.dedup();
     match hits[..] {
@@ -315,6 +321,16 @@ mod tests {
         assert_eq!(expand_verb("ls").unwrap(), "ls");
         assert_eq!(expand_verb("new").unwrap(), "new");
         assert_eq!(expand_verb("bogus").unwrap(), "bogus");
+    }
+
+    #[test]
+    fn tmuxs_other_names_can_be_shortened_too() {
+        assert_eq!(expand_verb("last-w").unwrap(), "last-window");
+        assert_eq!(expand_verb("next-w").unwrap(), "next-window");
+        assert_eq!(expand_verb("previous").unwrap(), "previous-window");
+        assert_eq!(expand_verb("move-p").unwrap(), "move-pane");
+        // They never make a start ambiguous that was not.
+        assert_eq!(expand_verb("mov").unwrap(), "move-window");
     }
 
     #[test]

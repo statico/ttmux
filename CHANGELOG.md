@@ -148,6 +148,7 @@
   width and id of the pane.
 - A `split-window` that fails because there is no room no longer changes the window
   you are looking at.
+- `last-w`, `next-w`, `previous-w` and `move-p` work as short forms.
 
 ## 1.4.1 — 2026-12-23
 
