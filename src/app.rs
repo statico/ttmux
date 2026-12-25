@@ -3010,6 +3010,13 @@ impl App {
     }
 
     fn on_mouse(&mut self, ev: MouseEvent) -> Result<()> {
+        // A key can leave the tab a drag began on, which then never hears of
+        // the release.
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            if i != self.tab {
+                t.layout.drag_cancel();
+            }
+        }
         if !self.cfg.general.mouse {
             return Ok(());
         }
@@ -5640,6 +5647,21 @@ mod tests {
         run(&mut a, "new-window -d").unwrap();
         a.dispatch(Action::LastTab).unwrap();
         assert_eq!(a.tab, 1);
+    }
+
+    #[test]
+    fn a_pane_held_when_its_tab_is_left_is_not_held_on_the_way_back() {
+        let (mut a, mut term, _) = app_holding_a_pane();
+        hover(&mut a, &mut term, 5, 10);
+        a.dispatch(Action::NextTab).unwrap();
+        mouse_at(&mut a, RELEASE, 5, 10);
+        a.dispatch(Action::PrevTab).unwrap();
+        assert_eq!(a.tabs[0].layout.snap_target(), None);
+        let was = a.tabs[0].layout.geometry();
+        // Any release would drop it.
+        mouse_at(&mut a, MouseEventKind::Down(MouseButton::Right), 5, 10);
+        mouse_at(&mut a, MouseEventKind::Up(MouseButton::Right), 5, 10);
+        assert_eq!(a.tabs[0].layout.geometry(), was);
     }
 
     #[test]

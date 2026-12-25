@@ -957,6 +957,11 @@ impl Layout {
             .map(|d| (d.id, d.at))
     }
 
+    /// Forget a drag, leaving everything where it is.
+    pub fn drag_cancel(&mut self) {
+        self.drag = None;
+    }
+
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }
