@@ -142,6 +142,20 @@ fn ctrl_byte(c: char) -> Option<u8> {
     })
 }
 
+/// The character a key gives with shift. A terminal with the kitty keyboard
+/// protocol reports alt+shift+. as the key `.` with shift, not as `>`.
+/// ponytail: symbols follow the US layout. The outer terminal can report the
+/// shifted character, but crossterm then drops the shift and the key itself,
+/// and `ctrl+shift+1` is a binding.
+fn shifted(c: char) -> char {
+    const KEYS: &str = "`1234567890-=[]\\;',./";
+    const SHIFTED: &str = "~!@#$%^&*()_+{}|:\"<>?";
+    match KEYS.find(c) {
+        Some(i) => SHIFTED.as_bytes()[i] as char,
+        None => c.to_ascii_uppercase(),
+    }
+}
+
 /// The key encodings a pane asked for beyond the legacy bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Keyboard {
@@ -216,7 +230,11 @@ pub fn encode_key(ev: KeyEvent, app_cursor_keys: bool, kb: Keyboard) -> Vec<u8> 
             }
             match ctrl.then(|| ctrl_byte(c)).flatten() {
                 Some(b) => out.push(b),
-                None => out.extend_from_slice(c.to_string().as_bytes()),
+                None => {
+                    let shift = alt && m.contains(KeyModifiers::SHIFT);
+                    let c = if shift { shifted(c) } else { c };
+                    out.extend_from_slice(c.to_string().as_bytes());
+                }
             }
         }
         KeyCode::Enter => {

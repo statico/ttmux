@@ -9,7 +9,7 @@ use portable_pty::CommandBuilder;
 use ttmux::action::{Action, Dir};
 use ttmux::agent::{AgentState, Watcher};
 use ttmux::config::Config;
-use ttmux::input::{Keys, Resolution};
+use ttmux::input::{encode_key, Keyboard, Keys, Resolution};
 use ttmux::layout::{Layout, Mode, PaneId, Rect};
 use ttmux::pty::Pane;
 
@@ -192,4 +192,23 @@ fn config_survives_a_save_load_round_trip_with_edits() {
         keys.resolve(key('g', KeyModifiers::NONE)),
         Resolution::Action(Action::ToggleLayoutMode)
     );
+}
+
+/// What a pane that asked for no key protocol gets for `ev`.
+fn legacy(c: char, mods: KeyModifiers) -> Vec<u8> {
+    encode_key(key(c, mods), false, Keyboard::default())
+}
+
+/// Emacs and readline go to the end of the buffer with M->. A terminal with
+/// the kitty keyboard protocol reports that key as `.` with alt and shift.
+#[test]
+fn alt_and_shift_send_the_shifted_character() {
+    let alt_shift = KeyModifiers::ALT | KeyModifiers::SHIFT;
+    assert_eq!(legacy('.', alt_shift), b"\x1b>");
+    assert_eq!(legacy(',', alt_shift), b"\x1b<");
+    assert_eq!(legacy('5', alt_shift), b"\x1b%");
+    assert_eq!(legacy('f', alt_shift), b"\x1bF");
+    // Already shifted, as a terminal without the protocol reports it.
+    assert_eq!(legacy('F', alt_shift), b"\x1bF");
+    assert_eq!(legacy('>', KeyModifiers::ALT), b"\x1b>");
 }

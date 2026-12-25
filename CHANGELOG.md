@@ -179,6 +179,8 @@
 - Programs can turn off line wrapping (`tput rmam`).
 - `CSI s` and `CSI u` save and restore the cursor.
 - Programs can set and clear tab stops, as `tabs -4` does.
+- In terminals with the kitty keyboard protocol, alt and shift with a symbol or
+  letter reach the program as the shifted character, such as `M->` in emacs.
 
 ## 1.4.1 — 2026-12-23
 
