@@ -10,6 +10,8 @@
   pane commands already did. Before, `ttmux kill-window` in a script killed the
   window you were looking at. This applies to `rename-window`, `swap-window`,
   `move-window` and `list-panes` too.
+- Ctrl+\, Ctrl+], Ctrl+^ and Ctrl+_ reach the pane in a terminal without the
+  kitty keyboard protocol. Before, they selected tabs 4 to 7.
 
 ## 1.4.1 — 2026-12-23
 

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use crossterm::cursor::{Hide, MoveTo, Show};
-use crossterm::event;
+use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use crossterm::terminal;
 use crossterm::{execute, queue};
 use ratatui::backend::{Backend, CrosstermBackend};
@@ -116,15 +116,20 @@ extern "C" fn on_signal(sig: i32) {
 
 /// Ask the terminal for its foreground and background (OSC 10 and 11), so a
 /// pane asking the same gets a true answer. Neovim picks light or dark from
-/// it. DA1 goes last because every terminal answers it: its reply means the
-/// others are in or never coming, so nothing arrives late to be read as keys.
+/// it. The second answer is true for a terminal known to lack the kitty
+/// keyboard protocol. DA1 goes last because every terminal answers it: its
+/// reply means the others are in or never coming, so nothing arrives late to
+/// be read as keys.
 // ponytail: asked once per attach; a theme switched mid-session goes stale,
 // as it does in tmux.
-fn probe_colours() -> Option<(String, String)> {
+fn probe_terminal() -> (Option<(String, String)>, bool) {
     let mut out = io::stdout();
-    out.write_all(b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[c")
-        .ok()?;
-    out.flush().ok()?;
+    let asked = out
+        .write_all(b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[?u\x1b[c")
+        .and_then(|()| out.flush());
+    if asked.is_err() {
+        return (None, false);
+    }
     let deadline = Instant::now() + Duration::from_millis(500);
     let mut got = Vec::new();
     while !da1_answered(&got) {
@@ -146,7 +151,34 @@ fn probe_colours() -> Option<(String, String)> {
         }
         got.extend_from_slice(&buf[..n as usize]);
     }
-    parse_colours(&got)
+    (parse_colours(&got), da1_answered(&got) && !has_kitty(&got))
+}
+
+/// Whether a `CSI ? flags u` reply is in there, with the flag `setup` pushed.
+fn has_kitty(b: &[u8]) -> bool {
+    String::from_utf8_lossy(b)
+        .split("\x1b[?")
+        .filter_map(|r| r.split_once('u')?.0.parse::<u8>().ok())
+        .any(|flags| flags & 1 != 0)
+}
+
+/// Without the kitty protocol, ctrl+\, ctrl+], ctrl+^ and ctrl+_ arrive as the
+/// bytes 0x1c to 0x1f, and crossterm calls those ctrl+4 to ctrl+7. Here those
+/// name tabs, so the keys go up under the names people press them by.
+fn name_control_byte(ev: Event) -> Event {
+    match ev {
+        Event::Key(mut k) if k.modifiers.contains(KeyModifiers::CONTROL) => {
+            k.code = match k.code {
+                KeyCode::Char('4') => KeyCode::Char('\\'),
+                KeyCode::Char('5') => KeyCode::Char(']'),
+                KeyCode::Char('6') => KeyCode::Char('^'),
+                KeyCode::Char('7') => KeyCode::Char('_'),
+                code => code,
+            };
+            Event::Key(k)
+        }
+        ev => ev,
+    }
 }
 
 fn da1_answered(b: &[u8]) -> bool {
@@ -197,7 +229,7 @@ pub fn attach(session: &str, create: bool) -> Result<()> {
     let (cols, rows) = terminal::size().context("terminal size")?;
     setup(&cfg)?;
     let _guard = Guard;
-    let colours = probe_colours();
+    let (colours, no_kitty) = probe_terminal();
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
@@ -234,6 +266,7 @@ pub fn attach(session: &str, create: bool) -> Result<()> {
     thread::spawn(move || loop {
         match event::read() {
             Ok(ev) => {
+                let ev = if no_kitty { name_control_byte(ev) } else { ev };
                 if proto::write_msg(&mut up, &ClientMsg::Input(ev)).is_err() {
                     return;
                 }

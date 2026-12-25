@@ -574,6 +574,30 @@ fn the_cli_answers_without_a_terminal() {
 }
 
 #[test]
+fn ctrl_backslash_reaches_the_pane_from_a_terminal_without_the_kitty_protocol() {
+    let mut h = Harness::start(80, 24);
+    // Answer the query every terminal answers, and not the kitty one.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = vec![];
+    while !seen.windows(3).any(|w| w == b"\x1b[c") {
+        assert!(Instant::now() < deadline, "the terminal was never asked");
+        if let Ok(chunk) = h.rx.recv_timeout(Duration::from_millis(20)) {
+            h.parser.process(&chunk);
+            seen.extend(chunk);
+        }
+    }
+    h.send(b"\x1b[?62;22c");
+    h.wait_for("the first pane", |s| s.contains('╭'));
+    h.send(b"stty -isig; echo rea''dy; cat -v\r");
+    h.wait_for("cat", |s| s.contains("ready"));
+
+    // The bytes for ctrl+\, ctrl+], ctrl+^ and ctrl+_, which crossterm
+    // reads as ctrl+4 to ctrl+7: the keys that go to those tabs.
+    h.send(b"<\x1c\x1d\x1e\x1f>\r");
+    h.wait_for("the control keys", |s| s.contains("<^\\^]^^^_>"));
+}
+
+#[test]
 fn quitting_takes_the_shells_and_their_children_with_it() {
     // Quitting drops every `Pane` without going through `close_pane`, so this
     // is the one path where nothing explicitly kills the process group. A
