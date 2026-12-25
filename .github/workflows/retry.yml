@@ -1,0 +1,31 @@
+name: retry
+# GitHub gives up on a job that waits 15 minutes for a runner, which happens to
+# the Mac ones, and marks the run as failed. Queue such a job again.
+on:
+  workflow_run:
+    workflows: [ci, release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    # The loop below looks after the later attempts.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+        run: |
+          for try in 1 2 3 4 5 6 7 8; do
+            # A run that failed with no failed job had one that never started.
+            # A run that somebody cancelled is not a failed one.
+            [ "$(gh api "$RUN" --jq .conclusion)" = failure ] || exit 0
+            [ "$(gh api "$RUN/jobs" --jq 'any(.jobs[]; .conclusion == "failure")')" = false ] || exit 0
+            echo "No runner was free. Try $try."
+            gh api -X POST "$RUN/rerun-failed-jobs"
+            sleep 30
+            until [ "$(gh api "$RUN" --jq .status)" = completed ]; do sleep 30; done
+          done
