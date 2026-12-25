@@ -78,6 +78,7 @@
 - Settings: the list of actions for a new key scrolls to the selected one.
 - Settings: a number that you type is held to the range of its row.
 - The copy mode cursor stays on screen when the pane gets narrower.
+- A pane title with a joined emoji no longer runs over the border.
 
 ## 1.4.1 — 2026-12-23
 

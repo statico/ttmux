@@ -142,9 +142,11 @@ fn put_str(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) -> u16 {
     cx - x
 }
 
-/// Shorten `s` to at most `max` display columns, ending in `…` if cut.
+/// Shorten `s` to at most `max` display columns, ending in `…` if cut. Counts
+/// a character at a time, as `put_str` draws: a joined emoji comes out as each
+/// of its parts, not as the one glyph `str::width` takes it for.
 fn truncate(s: &str, max: usize) -> String {
-    if s.width() <= max {
+    if s.chars().filter_map(|c| c.width()).sum::<usize>() <= max {
         return s.to_string();
     }
     if max == 0 {
@@ -552,6 +554,23 @@ mod tests {
         assert_eq!(sym(&buf, 13, 0), "╮");
         assert_eq!(sym(&buf, 12, 0), "─");
         assert_eq!(row(&buf, 0), "╭─ 世界世… ──╮");
+    }
+
+    /// `str::width` counts the family as one glyph and the title is drawn a
+    /// character at a time, so it takes more room than it seems to.
+    #[test]
+    fn a_title_of_joined_emoji_stays_inside_the_border() {
+        let mut buf = buffer(20, 3);
+        draw_border(
+            &mut buf,
+            Rect::new(0, 0, 10, 3),
+            "👨\u{200d}👩\u{200d}👧\u{200d}👦",
+            false,
+            false,
+            false,
+            &Appearance::default(),
+        );
+        assert_eq!(row(&buf, 0), "╭─ 👨… ──╮          ");
     }
 
     #[test]
