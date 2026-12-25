@@ -141,6 +141,7 @@
 - A command that you send to another session from a pane acts on the focused pane
   there, not on the pane that has the same number as yours.
 - `send-keys` types a word that ends in `+`, such as `1+`, whole.
+- `send-keys` keeps the spaces around a one-character word or a key name.
 
 ## 1.4.1 — 2026-12-23
 

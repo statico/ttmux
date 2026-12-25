@@ -1536,6 +1536,10 @@ impl Args {
 /// One word of `send-keys`: a key name such as `Enter` or `C-c`, else the
 /// word itself, character by character. tmux resolves it the same way.
 fn key_word(word: &str) -> Vec<KeyEvent> {
+    // No key name has a space, and a chord drops the ones around it.
+    if word.trim() != word {
+        return chars(word);
+    }
     // tmux spells modifiers `C-x` and `M-x`; ttmux spells them `ctrl+x`.
     // Both are accepted, so a script can be pasted from either world.
     let (mut mods, mut key) = (KeyModifiers::NONE, word);
@@ -1743,6 +1747,13 @@ mod tests {
                 detached: false,
             }
         );
+    }
+
+    #[test]
+    fn spaces_around_a_key_name_make_it_text() {
+        for word in ["  }", " X", " Enter", "up "] {
+            assert_eq!(key_word(word), chars(word), "{word:?}");
+        }
     }
 
     #[test]
