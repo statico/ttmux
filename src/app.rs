@@ -1798,7 +1798,9 @@ impl App {
         let mut rows = vec![];
         for ti in tabs {
             let t = &self.tabs[ti];
-            for (id, rect) in t.layout.geometry() {
+            // Not `geometry()`, which leaves out the panes a zoom hides.
+            for id in t.layout.ids() {
+                let rect = t.layout.rect_of(id).unwrap_or_default();
                 let title = self
                     .slots
                     .get(&id)
@@ -6364,6 +6366,14 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["panes"][0]["pid"], pid);
         assert_eq!(v["panes"][0]["cwd"], "/");
+    }
+
+    #[test]
+    fn list_panes_lists_the_panes_a_zoom_hides() {
+        let mut a = app();
+        run(&mut a, "split-window -h").unwrap();
+        run(&mut a, "resize-pane -Z").unwrap();
+        assert_eq!(run(&mut a, "list-panes").unwrap().lines().count(), 2);
     }
 
     #[test]
