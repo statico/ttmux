@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -790,6 +791,13 @@ pub fn spawn_adopting(session: &str, from: &Path) -> Result<()> {
 
 fn spawn_at(session: &str, adopt: Option<&Path>) -> Result<()> {
     let path = proto::socket_path(session)?;
+    // One start at a time from here to `bind`: two that both found nobody
+    // home would each unlink the other's socket, and the loser's server could
+    // never be reached again.
+    let starting = path.parent().and_then(|d| fs::File::open(d).ok());
+    if let Some(d) = &starting {
+        unsafe { libc::flock(d.as_raw_fd(), libc::LOCK_EX) };
+    }
     if adopt.is_none() && proto::is_live(&path) {
         return Ok(());
     }
@@ -807,6 +815,8 @@ fn spawn_at(session: &str, adopt: Option<&Path>) -> Result<()> {
     // would mean racing it, and a bind error would have nowhere to be printed.
     let listener = UnixListener::bind(&bind).with_context(|| format!("bind {}", bind.display()))?;
     let _ = fs::set_permissions(&bind, fs::Permissions::from_mode(0o600));
+    // Before the fork, or the server would hold it for as long as it lives.
+    drop(starting);
     // The app reads the session name from the environment. `TTMUX` is how a
     // pane knows it is inside this session, as `$TMUX` is for tmux.
     std::env::set_var("TTMUX_SESSION", session);

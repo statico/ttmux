@@ -25,6 +25,8 @@
   it stopped listening for good.
 - Rows with wide characters are no longer garbled when a client attaches or
   catches up.
+- Several `ttmux` commands started at the same moment share one server. Before,
+  they could leave behind a server that nothing could reach.
 
 ## 1.4.1 — 2026-12-23
 

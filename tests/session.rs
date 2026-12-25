@@ -357,3 +357,47 @@ fn running_out_of_files_does_not_shut_the_door_for_good() {
     );
     s.attach(100, 40).wait_for_column(99);
 }
+
+/// A terminal that restores its windows runs `ttmux` in all of them at once.
+#[test]
+fn starting_a_session_many_times_at_once_makes_one_server() {
+    for _ in 0..10 {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let cfg = dir.path().join("config.toml");
+        std::fs::write(&cfg, "").unwrap();
+        let starts: Vec<_> = (0..8)
+            .map(|_| {
+                Command::new(env!("CARGO_BIN_EXE_ttmux"))
+                    .args(["new", "-d", "-s", "test"])
+                    .env("TTMUX_SOCKET", dir.path().join("s.sock"))
+                    .env("TTMUX_CONFIG", &cfg)
+                    .env("TTMUX_LOG", &log)
+                    .env("SHELL", "/bin/sh")
+                    .env_remove("ENV")
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        let failed = starts
+            .into_iter()
+            .filter_map(|mut c| (!c.wait().unwrap().success()).then_some(()))
+            .count();
+        // The daemons write the log, and may still be getting there.
+        let deadline = Instant::now() + TIMEOUT;
+        while !log.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let text = std::fs::read_to_string(&log).unwrap();
+        let pids: Vec<i32> = text
+            .lines()
+            .filter_map(|l| l.split_once("started, pid ")?.1.parse().ok())
+            .collect();
+        // By pid: a server that lost its socket cannot be asked to stop.
+        for &pid in &pids {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+        assert_eq!((pids.len(), failed), (1, 0), "(servers, failed starts)");
+    }
+}
