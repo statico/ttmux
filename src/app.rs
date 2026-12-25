@@ -3007,10 +3007,22 @@ impl App {
         }
         let (x, y) = (ev.column, ev.row);
 
-        if let Overlay::Settings(s) = &mut self.overlay {
-            let area = overlay_rect(self.area);
-            let out = s.on_mouse(ev, area, &mut self.cfg);
-            return self.after_settings(out);
+        // An open overlay has the mouse as it has the keys: a click that moved
+        // the focus under it would point Enter at another pane. Only what was
+        // held before it opened still moves, and can be let go.
+        let held = self.tab_grab.is_some()
+            || self.tabs[self.tab].layout.dragging()
+            || self.copy.as_ref().is_some_and(|c| c.mouse);
+        if !held || !matches!(ev.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_)) {
+            match &mut self.overlay {
+                Overlay::None => {}
+                Overlay::Settings(s) => {
+                    let area = overlay_rect(self.area);
+                    let out = s.on_mouse(ev, area, &mut self.cfg);
+                    return self.after_settings(out);
+                }
+                _ => return Ok(()),
+            }
         }
 
         // A held tab follows the pointer along the bar until let go,
@@ -5156,6 +5168,36 @@ mod tests {
         let mut buf = filled();
         Settings::new().draw(&mut buf, rect, &cfg);
         assert_opaque(&buf, "settings");
+    }
+
+    #[test]
+    fn a_click_with_an_overlay_open_does_not_reach_the_panes_under_it() {
+        for open in [
+            Action::CommandPalette,
+            Action::ChoosePane,
+            Action::RenamePane,
+            Action::CommandLine,
+            Action::ToggleHelp,
+        ] {
+            let mut a = app();
+            a.dispatch(Action::Split(Dir::Right)).unwrap();
+            let id = a.focus();
+            let name = open.to_string();
+            a.dispatch(open).unwrap();
+            mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), 5, 10);
+            mouse_at(&mut a, RELEASE, 5, 10);
+            assert_eq!(a.focus(), id, "{name}: Enter would act on another pane");
+        }
+    }
+
+    #[test]
+    fn a_pane_held_when_an_overlay_opens_can_still_be_let_go() {
+        for open in [Action::ToggleSettings, Action::CommandPalette] {
+            let (mut a, ..) = app_holding_a_pane();
+            a.dispatch(open).unwrap();
+            mouse_at(&mut a, RELEASE, 60, 10);
+            assert!(!a.tabs[0].layout.dragging());
+        }
     }
 
     #[test]
