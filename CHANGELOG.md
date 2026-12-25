@@ -42,6 +42,8 @@
   before the upgrade.
 - A wide character in the last column of the command line no longer crashes the
   server.
+- The command palette and `choose-pane` no longer crash the server when the
+  terminal is one row high.
 
 ## 1.4.1 — 2026-12-23
 

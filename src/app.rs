@@ -4142,6 +4142,10 @@ fn draw_list(
     cfg: &Config,
 ) {
     let inner = modal(buf, rect, title, hint, cfg);
+    // As in draw_prompt: no interior, so set_stringn would write outside it.
+    if inner.w == 0 || inner.h == 0 {
+        return;
+    }
     let style = Style::default().fg(cfg.status.fg.into());
     let sel_style = Style::default()
         .fg(cfg.status.bg.into())
@@ -4156,9 +4160,6 @@ fn draw_list(
             .add_modifier(Modifier::BOLD),
     );
     query.draw_caret(buf, inner.x + 2, inner.y, inner.right());
-    if inner.w == 0 {
-        return;
-    }
     let sel = sel.min(items.len().saturating_sub(1));
     // Scroll just far enough to keep the selection on screen.
     let room = inner.h.saturating_sub(2).max(1) as usize;
@@ -5526,6 +5527,18 @@ mod tests {
                 want,
                 "guest with 2004={want} saw {seen:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_lists_survive_a_terminal_too_small_for_their_box() {
+        for open in [Action::CommandPalette, Action::ChoosePane] {
+            let mut a = app();
+            a.dispatch(open).unwrap();
+            for (w, h) in [(80, 3), (80, 2), (80, 1), (1, 1)] {
+                let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                a.draw(&mut term, &mut FakeHost::default()).unwrap();
+            }
         }
     }
 
