@@ -161,6 +161,7 @@
   and errors from the `:` line showed only if you had added the `message` widget.
 - `ttmux kill-session --help`, and `--help` with the other session commands, prints
   help. Before, it ran the command.
+- Turning `general.mouse` on or off reaches the terminals that are attached.
 
 ## 1.4.1 — 2026-12-23
 

@@ -389,6 +389,8 @@ pub struct App {
     drew_graphics: bool,
     /// The cursor shape last sent to the outer terminal.
     cursor_shape: u16,
+    /// Whether the terminals attached now were last told to report the mouse.
+    mouse: bool,
     /// The pane last told it has focus, `None` while the outer terminal is
     /// in the background.
     focus_told: Option<PaneId>,
@@ -517,6 +519,7 @@ impl App {
         let mut app = App {
             keys,
             widgets: widget::Runner::default(),
+            mouse: cfg.general.mouse,
             cfg,
             cfg_path,
             tabs: vec![],
@@ -2418,16 +2421,6 @@ impl App {
     }
 
     fn apply_config(&mut self, cfg: Config) {
-        // Mouse capture is a terminal mode, not a flag we can read back later:
-        // toggling `general.mouse` has to actually turn it on or off now.
-        if cfg.general.mouse != self.cfg.general.mouse {
-            let mut out = io::stdout();
-            let _ = if cfg.general.mouse {
-                execute!(out, event::EnableMouseCapture)
-            } else {
-                execute!(out, event::DisableMouseCapture)
-            };
-        }
         // Agent states are only refreshed while agents are enabled, so clear
         // them here or the last alert stays lit forever.
         if !cfg.agents.enabled {
@@ -3850,6 +3843,19 @@ impl App {
         if shape != self.cursor_shape {
             host.passthrough(format!("\x1b[{shape} q").as_bytes())?;
             self.cursor_shape = shape;
+        }
+        // Mouse capture is a terminal mode, not a flag we can read back later:
+        // toggling `general.mouse` has to actually turn it on or off now, and
+        // through the host, as a server has no terminal of its own.
+        if self.cfg.general.mouse != self.mouse {
+            self.mouse = self.cfg.general.mouse;
+            let mut out = Vec::new();
+            if self.mouse {
+                execute!(out, event::EnableMouseCapture)?;
+            } else {
+                execute!(out, event::DisableMouseCapture)?;
+            }
+            host.passthrough(&out)?;
         }
         host.passthrough(b"\x1b[?2026l")?;
         replayed?;
@@ -6186,6 +6192,26 @@ mod tests {
             "frame not wrapped: {:?}",
             String::from_utf8_lossy(&host.out)
         );
+    }
+
+    #[test]
+    fn turning_the_mouse_off_and_on_reaches_the_attached_terminal() {
+        let mut a = app();
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut host = FakeHost::default();
+        for (mouse, mode) in [(false, "\x1b[?1000l"), (true, "\x1b[?1000h")] {
+            let mut cfg = a.cfg.clone();
+            cfg.general.mouse = mouse;
+            a.apply_config(cfg);
+            host.out.clear();
+            a.draw(&mut term, &mut host).unwrap();
+            let sent = |h: &FakeHost, s| String::from_utf8_lossy(&h.out).contains(s);
+            assert!(sent(&host, mode), "mouse = {mouse} was not sent");
+            // Once, not with every frame.
+            host.out.clear();
+            a.draw(&mut term, &mut host).unwrap();
+            assert!(!sent(&host, "\x1b[?1000"));
+        }
     }
 
     #[test]
