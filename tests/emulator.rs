@@ -337,3 +337,21 @@ fn narrowing_through_a_wide_character_leaves_no_half_of_it() {
         p.process(redraw.as_bytes());
     }
 }
+
+#[test]
+fn an_emoji_that_grows_wide_at_the_margin_goes_to_the_next_row() {
+    for emoji in ["\u{26a0}\u{fe0f}", "🇺🇸"] {
+        let p = screen(&format!("{}{emoji}b", "-".repeat(19)));
+        let s = p.screen();
+        assert_eq!(s.cell(0, 19).unwrap().contents(), "", "{emoji}");
+        assert!(s.row_wrapped(0), "{emoji}");
+        assert_eq!(s.cell(1, 0).unwrap().contents(), emoji);
+        assert!(s.cell(1, 0).unwrap().is_wide(), "{emoji}");
+        assert_eq!(s.cell(1, 2).unwrap().contents(), "b", "{emoji}");
+        // Without autowrap there is no next row to go to.
+        let p = screen(&format!("\x1b[?7l{}{emoji}", "-".repeat(19)));
+        let s = p.screen();
+        assert_eq!(s.cell(0, 19).unwrap().contents().chars().count(), 1);
+        assert_eq!(s.cursor_position().0, 0, "{emoji}");
+    }
+}

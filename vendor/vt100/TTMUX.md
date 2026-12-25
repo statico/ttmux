@@ -51,3 +51,5 @@ can fix what its panes run into. Changes from upstream:
   because one column was left, so a copy of the text joins the two.
 - Narrowing the screen through the middle of a wide character clears it,
   rather than leave half of one for a later edit to panic on.
+- An emoji that grows wide in the last column (`⚠` and VS16, a flag) goes to
+  the next row, as a character that is wide from the start does.

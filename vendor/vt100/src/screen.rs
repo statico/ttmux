@@ -808,9 +808,34 @@ impl Screen {
         if !joins {
             return false;
         }
-        let widen = !prev.is_wide()
-            && format!("{text}{c}").width() >= 2
-            && at.col + 1 < size.cols;
+        let cluster = format!("{text}{c}");
+        let widen = !prev.is_wide() && cluster.width() >= 2;
+        if widen && at.col + 1 == size.cols {
+            // No room to grow. The cluster goes to the next row, as any wide
+            // character does there, or without autowrap stays as it was.
+            if self.autowrap() && size.cols > 1 {
+                let attrs = *prev.attrs();
+                let row = self.grid_mut().drawing_row_mut(at.row).unwrap();
+                row.erase(at.col, attrs.blank());
+                self.grid_mut().col_set(at.col);
+                let current = std::mem::replace(&mut self.attrs, attrs);
+                // Any wide character, to make the room.
+                self.text('\u{3000}');
+                self.attrs = current;
+                self.last_char = Some(c);
+                let pos = self.grid().pos();
+                let at = crate::grid::Pos {
+                    row: pos.row,
+                    col: 0,
+                };
+                let cell = self.grid_mut().drawing_cell_mut(at).unwrap();
+                let mut chars = cluster.chars();
+                cell.set(chars.next().unwrap(), attrs);
+                chars.for_each(|c| cell.append(c));
+                cell.widen();
+            }
+            return true;
+        }
         let cell = self.grid_mut().drawing_cell_mut(at).unwrap();
         cell.append(c);
         if widen {

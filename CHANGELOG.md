@@ -185,6 +185,7 @@
   got a plain `6`, `-` or `2`.
 - Copying a wrapped line of wide characters no longer adds a newline where one
   column was left at the margin.
+- An emoji such as ⚠️ or a flag in the last column goes to the next line whole.
 
 ## 1.4.1 — 2026-12-23
 
