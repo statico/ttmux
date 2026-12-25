@@ -668,20 +668,25 @@ impl Screen {
         self.attrs.underline()
     }
 
-    /// The primary grid's scrollback as plain text, oldest row first. The
-    /// primary grid's even while the alternate screen shows, because the
-    /// alternate one has none.
+    /// The primary grid's scrollback as plain text, oldest line first, with
+    /// the rows of a wrapped line joined. The primary grid's even while the
+    /// alternate screen shows, because the alternate one has none.
     #[must_use]
     pub fn history(&self) -> Vec<String> {
         let cols = self.grid.size().cols;
-        self.grid
-            .scrollback_rows()
-            .map(|row| {
-                let mut line = String::new();
-                row.write_contents(&mut line, 0, cols, false);
-                line
-            })
-            .collect()
+        let mut lines = vec![];
+        let mut line = String::new();
+        for row in self.grid.scrollback_rows() {
+            row.write_contents(&mut line, 0, cols, false);
+            if !row.wrapped() {
+                lines.push(std::mem::take(&mut line));
+            }
+        }
+        // The rest of this one is still on the screen.
+        if !line.is_empty() {
+            lines.push(line);
+        }
+        lines
     }
 
     /// The top and bottom rows of the showing grid's scroll region, from 0.

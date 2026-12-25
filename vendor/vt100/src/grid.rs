@@ -261,10 +261,11 @@ impl Grid {
         let mut prev_attrs = crate::attrs::Attrs::default();
         let mut prev_pos = Pos::default();
         let mut wrapping = false;
-        for (i, row) in self.visible_rows().enumerate() {
+        let mut rows = self.visible_rows().enumerate().peekable();
+        while let Some((i, row)) = rows.next() {
             // we limit the number of cols to a u16 (see Size), so
             // visible_rows() can never return more rows than will fit
-            let i = i.try_into().unwrap();
+            let i: u16 = i.try_into().unwrap();
             let (new_pos, new_attrs) = row.write_contents_formatted(
                 contents,
                 0,
@@ -277,6 +278,21 @@ impl Grid {
             prev_pos = new_pos;
             prev_attrs = new_attrs;
             wrapping = row.wraps_when_drawn();
+            // It wrapped with its last column blank, for a wide character.
+            // Only another one wraps there again, so draw any and erase it.
+            if row.wrapped() && !wrapping && rows.peek().is_some() {
+                let margin = Pos {
+                    row: i,
+                    col: self.size.cols - 1,
+                };
+                crate::term::MoveFromTo::new(prev_pos, margin)
+                    .write_buf(contents);
+                crate::term::ClearAttrs.write_buf(contents);
+                contents.extend("\u{3000}\r".as_bytes());
+                crate::term::EraseChar::new(2).write_buf(contents);
+                prev_attrs = crate::attrs::Attrs::default();
+                prev_pos = Pos { row: i + 1, col: 0 };
+            }
         }
 
         self.write_cursor_position_formatted(

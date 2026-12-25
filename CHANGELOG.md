@@ -187,6 +187,8 @@
   column was left at the margin.
 - An emoji such as ⚠️ or a flag in the last column goes to the next line whole.
 - Inserting text in the middle of a wide character no longer leaves half of it.
+- Long lines that wrapped stay one line after `ttmux upgrade`, so copying one
+  from the history adds no newlines.
 
 ## 1.4.1 — 2026-12-23
 

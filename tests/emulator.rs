@@ -364,3 +364,64 @@ fn inserting_in_the_middle_of_a_wide_character_erases_it() {
     assert!((0..20).all(|c| !s.cell(0, c).unwrap().is_wide_continuation()));
     assert_eq!(s.contents(), "a    b");
 }
+
+#[test]
+fn history_joins_a_wrapped_line() {
+    // A new server prints these again, and the line must wrap again.
+    let p = screen("abcdefghijklmnopqrstuvwxyz\r\n1\r\n2\r\n3\r\n4\r\n5");
+    assert_eq!(p.screen().history(), ["abcdefghijklmnopqrstuvwxyz"]);
+}
+
+/// A new server draws the screen of the old one again. Whatever the programs
+/// did to that screen, the two must be the same.
+#[test]
+fn a_random_screen_drawn_again_is_the_same() {
+    const SIZE: (u16, u16) = (4, 6);
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut pick = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) % n
+    };
+    for _ in 0..30_000 {
+        let mut text = String::new();
+        for _ in 0..3 + pick(30) {
+            let n = 1 + pick(7);
+            text += &match pick(20) {
+                0..=6 => [
+                    "a",
+                    "bc",
+                    "defghi",
+                    "界",
+                    "x界",
+                    "e\u{301}",
+                    "\u{26a0}\u{fe0f}",
+                    " ",
+                ][pick(8) as usize]
+                    .to_string(),
+                7 => "\r\n".into(),
+                8 => ["\n", "\r", "\x08", "\t", "\x1bM", "\x1b7", "\x1b8"][pick(7) as usize].into(),
+                9 | 10 => format!("\x1b[{};{n}H", 1 + pick(4)),
+                11 | 12 => format!("\x1b[{}m", [0, 1, 4, 7, 41, 42, 31, 49][pick(8) as usize]),
+                13 => format!("\x1b[{}{}", pick(3), ["J", "K"][pick(2) as usize]),
+                14 => format!("\x1b[{};4r", 1 + pick(3)),
+                15 => format!("\x1b[?7{}", ["l", "h"][pick(2) as usize]),
+                _ => format!("\x1b[{n}{}", b"LM@PXSTABCD"[pick(11) as usize] as char),
+            };
+        }
+        let mut old = Parser::new(SIZE.0, SIZE.1, 10);
+        old.process(text.as_bytes());
+        let mut new = Parser::new(SIZE.0, SIZE.1, 10);
+        new.process(&old.screen().state_formatted());
+        let (old, new) = (old.screen(), new.screen());
+        assert_eq!(old.cursor_position(), new.cursor_position(), "{text:?}");
+        for row in 0..SIZE.0 {
+            assert_eq!(old.row_wrapped(row), new.row_wrapped(row), "{text:?}");
+            for col in 0..SIZE.1 {
+                let (a, b) = (old.cell(row, col), new.cell(row, col));
+                assert_eq!(a, b, "{row},{col} of {text:?}");
+            }
+        }
+    }
+}

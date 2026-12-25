@@ -54,3 +54,5 @@ can fix what its panes run into. Changes from upstream:
 - An emoji that grows wide in the last column (`⚠` and VS16, a flag) goes to
   the next row, as a character that is wide from the start does.
 - `CSI @` in the middle of a wide character erases it. Its halves came apart.
+- `Screen::state_formatted` draws a row that wrapped for a wide character so
+  that it wraps again, and `Screen::history` joins the rows of a wrapped line.
