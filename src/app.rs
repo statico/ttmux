@@ -1569,7 +1569,10 @@ impl App {
                 self.select_tab(tab);
                 self.set_focus(id);
                 let new = self.split(dir, command.as_deref());
-                if detached {
+                // Split over there; its id there means nothing here.
+                let remote = self.slots.get(&id).is_some_and(|s| s.pane.remote.is_some());
+                // With no new pane to show, the view stays too.
+                if detached || !(remote || matches!(new, Ok(Some(_)))) {
                     (self.tabs[tab].focus, self.tabs[tab].last) = focus_was;
                     if self.tab != was.0 {
                         (self.tab, self.last_tab) = (was.0, was.1);
@@ -1580,10 +1583,7 @@ impl App {
                 // trip through list-panes.
                 match new? {
                     Some(new) => Ok(format!("%{new}")),
-                    // Split over there; its id there means nothing here.
-                    None if self.slots.get(&id).is_some_and(|s| s.pane.remote.is_some()) => {
-                        Ok(String::new())
-                    }
+                    None if remote => Ok(String::new()),
                     None => bail!("no room to split %{id}"),
                 }
             }
@@ -5590,6 +5590,17 @@ mod tests {
         let text = |a: &App| a.slots[&id].pane.screen().contents();
         assert!(pump_until(&mut a, |a| text(a).contains("marker")));
         assert!(!text(&a).contains("logs"), "typed into the hidden pane");
+    }
+
+    #[test]
+    fn a_split_that_finds_no_room_leaves_the_view_alone() {
+        let mut a = app();
+        let first = a.focus();
+        run(&mut a, "new-window").unwrap();
+        let here = (a.tab, a.focus());
+        while run(&mut a, &format!("split-window -d -t %{first}")).is_ok() {}
+        run(&mut a, &format!("split-window -t %{first}")).unwrap_err();
+        assert_eq!((a.tab, a.focus()), here);
     }
 
     #[test]

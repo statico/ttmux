@@ -146,6 +146,8 @@
 - `-t` finds a window whose name is a number, such as `404`.
 - `#{window_width}` and `#{window_id}` in `list-panes -F` no longer print the
   width and id of the pane.
+- A `split-window` that fails because there is no room no longer changes the window
+  you are looking at.
 
 ## 1.4.1 — 2026-12-23
 
