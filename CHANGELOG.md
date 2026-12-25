@@ -118,6 +118,8 @@
 - `ttmux ls` lists a session with `.new.` in its name, and `ttmux upgrade` works
   with a session name that is almost too long.
 - A client that fell behind gets the right cursor shape when it catches up.
+- Commands that you start at the same time no longer fail with "File exists" when
+  the socket directory is new.
 
 ## 1.4.1 — 2026-12-23
 

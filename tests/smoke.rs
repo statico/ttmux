@@ -499,6 +499,29 @@ fn a_script_types_into_a_pane_and_lists_what_it_finds() {
 }
 
 #[test]
+fn commands_started_together_can_all_make_the_socket_directory() {
+    for _ in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let all: Vec<_> = (0..8)
+            .map(|_| {
+                std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))
+                    .arg("list-panes")
+                    .env("XDG_RUNTIME_DIR", dir.path())
+                    .env_remove("TTMUX_SOCKET")
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for one in all {
+            let out = one.wait_with_output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(3), "not just no session: {err}");
+        }
+    }
+}
+
+#[test]
 fn attaching_from_inside_a_pane_is_refused() {
     let sock = "/tmp/ttmux-nest-test.sock";
     let run = |inside: &str, args: &[&str]| {

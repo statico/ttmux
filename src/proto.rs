@@ -251,7 +251,11 @@ pub fn socket_dir() -> io::Result<PathBuf> {
         .unwrap_or_else(|| PathBuf::from("/tmp"));
     let dir = base.join(format!("ttmux-{}", unsafe { libc::getuid() }));
     if !dir.exists() {
-        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        // Another ttmux may get there first. The checks below are for both.
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
     }
     // The directory holds a socket that hands out shell access, so on a
     // shared /tmp someone else owning it is a hijack, not an inconvenience.
