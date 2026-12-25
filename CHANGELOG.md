@@ -172,6 +172,8 @@
   those of Python's curses, show as lines and not as letters like `lqqk`.
 - A byte that is not UTF-8, as in a Latin-1 file, shows as `�`. Before, it was
   dropped and the rest of the line moved left.
+- Blank lines that scrolling, inserting or deleting opens have the current
+  background colour. Before, vim with a coloured background left stripes.
 
 ## 1.4.1 — 2026-12-23
 

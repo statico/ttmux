@@ -129,6 +129,30 @@ fn a_new_height_leaves_long_lines_as_they_were() {
 }
 
 #[test]
+fn what_an_edit_uncovers_has_the_background_colour() {
+    // vim with a coloured background scrolls with these and does not draw
+    // the blank lines again.
+    for (edit, row, col) in [
+        ("\x1b[H\x1b[L", 0, 0),
+        ("\x1b[H\x1b[M", 4, 0),
+        ("\x1b[S", 4, 0),
+        ("\x1b[T", 0, 0),
+        ("\x1b[H\x1bM", 0, 0),
+        ("\x1b[5H\n", 4, 0),
+        ("\x1b[5;20Hab", 4, 1),
+        ("\x1b[H\x1b[@", 0, 0),
+        ("\x1b[H\x1b[P", 0, 19),
+    ] {
+        // Underlined too: a blank cell takes the colour only.
+        let p = screen(&format!("1\r\n2\r\n3\r\n4\r\n5\x1b[4;44m{edit}"));
+        let cell = p.screen().cell(row, col).unwrap();
+        assert_eq!(cell.contents(), "", "{edit:?}");
+        assert_eq!(cell.bgcolor(), Color::Idx(4), "{edit:?}");
+        assert!(!cell.underline(), "{edit:?}");
+    }
+}
+
+#[test]
 fn csi_3j_clears_the_scrollback_only() {
     let mut p = screen("");
     for i in 0..10 {

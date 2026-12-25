@@ -51,6 +51,14 @@ pub struct Attrs {
 }
 
 impl Attrs {
+    /// What a blank cell keeps of these: the background, and no more.
+    pub fn blank(&self) -> Self {
+        Self {
+            bgcolor: self.bgcolor,
+            ..Self::default()
+        }
+    }
+
     pub fn bold(&self) -> bool {
         self.mode & TEXT_MODE_BOLD != 0
     }

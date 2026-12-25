@@ -18,6 +18,8 @@ can fix what its panes run into. Changes from upstream:
 - `CSI 3 J` clears the scrollback.
 - `CSI @`, `L`, `S` and `T` stop at the size of the line or scroll region,
   so a huge count takes no time and `S` adds no blank rows to the scrollback.
+- Lines and cells that a scroll, an insert or a delete brings in take the
+  current background colour, as `bce` in the xterm-256color terminfo says.
 - `Screen::scrolled_off` counts the rows that have left the top of the
   screen, so copy mode can hold a selection on its text.
 - A screen made shorter keeps the cursor's row and the text above it: what
