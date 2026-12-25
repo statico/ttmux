@@ -939,20 +939,18 @@ impl Settings {
         if ev.code == KeyCode::Esc {
             return Outcome::Continue;
         }
-        let chord = Chord::from_event(ev).to_string();
-        let fs = fields(cfg, KEYS);
-        let Some(f) = fs.get(self.row) else {
+        let Some((mut b, action)) = cfg.keymap().0.into_iter().nth(self.row) else {
             return Outcome::Continue;
         };
-        let action = f
-            .value
-            .split_once('→')
-            .map(|(_, a)| a.trim().to_string())
-            .unwrap_or_default();
-        let out = self.apply(cfg, &format!("{chord} → {action}"));
+        // One press is one chord, so a prefix before it stays.
+        if let Some(last) = b.0.last_mut() {
+            *last = Chord::from_event(ev);
+        }
+        let b = b.to_string();
+        let out = self.apply(cfg, &format!("{b} → {action}"));
         if out == Outcome::Apply {
             // The map is sorted by binding, so the row may have moved.
-            if let Some(i) = key_row(cfg, &chord) {
+            if let Some(i) = key_row(cfg, &b) {
                 self.row = i;
             }
         }
@@ -1820,6 +1818,23 @@ mod tests {
         assert_eq!(key_row(&cfg, "alt+left"), None);
         assert_eq!(cfg.keys["alt+left"], "none");
         assert_eq!(cfg.keys["f9"], action);
+    }
+
+    /// One press is one chord. Taken for the whole binding, a bare letter
+    /// would be the action's from then on and never reach a pane again.
+    #[test]
+    fn key_capture_keeps_the_prefix_of_a_prefixed_binding() {
+        let (mut s, mut cfg) = (Settings::new(), Config::default());
+        cfg.keys.insert("ctrl+t f9".into(), "detach".into());
+        s.section = KEYS;
+        s.focus = Focus::Fields;
+        s.row = krow(&cfg, "ctrl+t f9");
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        s.on_key(k(KeyCode::F(10)), &mut cfg);
+        assert_eq!(key_row(&cfg, "f10"), None, "{:?}", cfg.keys);
+        assert_eq!(key_row(&cfg, "ctrl+t f9"), None);
+        assert_eq!(cfg.keys["ctrl+t f10"], "detach");
+        assert_eq!(s.row, krow(&cfg, "ctrl+t f10"), "lost the row");
     }
 
     #[test]
