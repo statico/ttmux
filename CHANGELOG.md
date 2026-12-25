@@ -40,6 +40,8 @@
 - A window title with a `;` in it is no longer ignored.
 - After `ttmux upgrade`, closing a pane stops its background jobs, as it did
   before the upgrade.
+- A wide character in the last column of the command line no longer crashes the
+  server.
 
 ## 1.4.1 — 2026-12-23
 

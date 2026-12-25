@@ -27,7 +27,16 @@ pub struct Frame {
 /// the cell already holds and leaves its underline colour untouched, so a
 /// float painted over an underlined, bold or inverse pane inherits those
 /// attributes. Resetting first is what makes anything drawn on top opaque.
+///
+/// A wide character in the last column is left blank: there is no room for
+/// its other half, and ratatui's diff indexes past the buffer to refresh it.
 pub(crate) fn put_cell(buf: &mut Buffer, x: u16, y: u16, symbol: &str, style: Style) {
+    let last = x.saturating_add(1) >= buf.area.right();
+    let symbol = if last && symbol.width() > 1 {
+        " "
+    } else {
+        symbol
+    };
     if let Some(cell) = buf.cell_mut((x, y)) {
         cell.reset();
         cell.set_symbol(symbol);

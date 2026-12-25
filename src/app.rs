@@ -5426,6 +5426,26 @@ mod tests {
         assert_eq!(a.tab, 2);
     }
 
+    /// ratatui refreshes the column after a wide character it replaces, so one
+    /// in the last cell of the screen makes it index past the buffer.
+    #[test]
+    fn a_wide_character_at_the_end_of_the_command_line_does_not_panic() {
+        let mut a = app();
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        a.dispatch(Action::CommandLine).unwrap();
+        // The colon and 78 letters leave one column on the bottom row.
+        for c in "a".repeat(78).chars().chain(['日']) {
+            a.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
+                .unwrap();
+        }
+        a.draw(&mut term, &mut FakeHost::default()).unwrap();
+        a.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE))
+            .unwrap();
+        a.draw(&mut term, &mut FakeHost::default()).unwrap();
+        let row = |x| term.backend().buffer()[(x, 23)].symbol().to_string();
+        assert_eq!((row(78), row(79)), ("a".into(), " ".into()));
+    }
+
     #[test]
     fn a_gone_host_detaches_rather_than_erroring() {
         let mut a = app();
