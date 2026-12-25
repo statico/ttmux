@@ -626,12 +626,28 @@ impl Pane {
         self.cols = cols;
         self.rows = rows;
         self.parser.screen_mut().set_size(rows, cols);
+        self.follow_text();
         let _ = self.master.resize(PtySize {
             rows,
             cols,
             pixel_width: 0,
             pixel_height: 0,
         });
+    }
+
+    /// Rows that scrolled off carry the text up with them. A view that is not
+    /// live -- scrolled back, or held by copy mode -- follows its text
+    /// instead, so what is being read or selected stays where it was.
+    fn follow_text(&mut self) {
+        let now = self.parser.screen().scrolled_off();
+        // Down only on a reset (RIS), which takes the history with it.
+        let moved = now.saturating_sub(self.seen_scrolled_off);
+        self.seen_scrolled_off = now;
+        if self.scroll > 0 || self.frozen {
+            self.scroll += moved;
+        }
+        self.parser.screen_mut().set_scrollback(self.scroll);
+        self.scroll = self.parser.screen().scrollback();
     }
 
     /// Write bytes to the child, in order, without waiting for it: a pty
@@ -717,18 +733,7 @@ impl Pane {
         if std::mem::take(&mut self.parser.callbacks_mut().bell) {
             self.bell = true;
         }
-        // Rows that scrolled off carry the text up with them. A view that is
-        // not live -- scrolled back, or held by copy mode -- follows its text
-        // instead, so what is being read or selected stays where it was.
-        let now = self.parser.screen().scrolled_off();
-        // Down only on a reset (RIS), which takes the history with it.
-        let moved = now.saturating_sub(self.seen_scrolled_off);
-        self.seen_scrolled_off = now;
-        if self.scroll > 0 || self.frozen {
-            self.scroll += moved;
-        }
-        self.parser.screen_mut().set_scrollback(self.scroll);
-        self.scroll = self.parser.screen().scrollback();
+        self.follow_text();
         // Mid synchronized update the screen is half drawn; the update's end
         // is the change worth a frame.
         !holding

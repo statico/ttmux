@@ -6615,6 +6615,29 @@ mod tests {
     }
 
     #[test]
+    fn a_scrolled_pane_copies_what_it_shows_after_it_gets_shorter() {
+        let mut a = app_running("seq 1 100; sleep 60");
+        a.cfg.general.copy_mode = true;
+        assert!(pump_until(&mut a, |a| a.slots[&a.focus()]
+            .pane
+            .screen()
+            .contents()
+            .contains("100")));
+        let id = a.focus();
+        a.dispatch(Action::ScrollUp(30)).unwrap();
+        run(&mut a, "split-window -v -d").unwrap();
+        let inner = a.inner(id, a.tabs[0].layout.rect_of(id).unwrap());
+        let screen = a.slots[&id].pane.screen().contents();
+        let shown = screen.lines().next().unwrap().to_string();
+
+        let left = MouseButton::Left;
+        mouse_at(&mut a, MouseEventKind::Down(left), inner.x, inner.y);
+        mouse_at(&mut a, MouseEventKind::Drag(left), inner.x + 9, inner.y);
+        mouse_at(&mut a, RELEASE, inner.x + 9, inner.y);
+        assert_eq!(a.paste_buffer.trim_end(), shown);
+    }
+
+    #[test]
     fn the_copy_cursor_stays_in_a_pane_that_gets_narrower() {
         let mut a = app();
         a.cfg.general.copy_mode = true;

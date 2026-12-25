@@ -129,6 +129,8 @@
   in, not the one you are looking at.
 - Text beside a box that covers the first half of a wide character no longer moves
   one column to the left.
+- Copying from a pane that you scrolled back and then made shorter copies the
+  lines that it shows.
 
 ## 1.4.1 — 2026-12-23
 
