@@ -13,6 +13,8 @@ can fix what its panes run into. Changes from upstream:
   the scroll region, as in xterm.
 - `CSI r` moves the cursor to the first row of the screen, and to that of the
   region only in origin mode, as in xterm.
+- A byte that is not UTF-8, and U+FFFD itself, shows as `�`, one column wide.
+  Before, it took no place and the rest of the line moved left.
 - `CSI 3 J` clears the scrollback.
 - `CSI @`, `L`, `S` and `T` stop at the size of the line or scroll region,
   so a huge count takes no time and `S` adds no blank rows to the scrollback.

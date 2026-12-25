@@ -67,6 +67,18 @@ fn a_region_pinned_to_the_top_still_feeds_scrollback() {
 }
 
 #[test]
+fn a_byte_that_is_not_utf_8_keeps_its_column() {
+    // A Latin-1 file: `café au lait`.
+    let mut p = Parser::new(5, 20, 100);
+    p.process(b"caf\xe9 au lait|\r\n");
+    p.process("caf\u{fffd} au lait|".as_bytes());
+    assert_eq!(
+        p.screen().contents(),
+        "caf\u{fffd} au lait|\ncaf\u{fffd} au lait|"
+    );
+}
+
+#[test]
 fn a_shorter_screen_keeps_the_newest_lines_and_the_cursor() {
     // A full shell pane, split in two: the prompt is what must stay in view,
     // and what no longer fits is history, not gone.

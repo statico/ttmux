@@ -170,6 +170,8 @@
   every session.
 - Boxes that programs draw with the line drawing characters of a terminal, such as
   those of Python's curses, show as lines and not as letters like `lqqk`.
+- A byte that is not UTF-8, as in a Latin-1 file, shows as `�`. Before, it was
+  dropped and the rest of the line moved left.
 
 ## 1.4.1 — 2026-12-23
 
