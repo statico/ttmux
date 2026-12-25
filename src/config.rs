@@ -825,6 +825,7 @@ pub fn preset_keys(p: KeysPreset) -> BTreeMap<String, String> {
             ("ctrl+b space", "next-preset"),
             ("ctrl+b [", "copy-mode"),
             ("ctrl+b ]", "paste-buffer"),
+            ("ctrl+b r", "reload-config"),
             ("ctrl+b d", "detach"),
             ("ctrl+b ctrl+b", "send-prefix"),
         ],
@@ -848,6 +849,7 @@ pub fn preset_keys(p: KeysPreset) -> BTreeMap<String, String> {
             ("ctrl+a ?", "help"),
             ("ctrl+a esc", "copy-mode"),
             ("ctrl+a ]", "paste-buffer"),
+            ("ctrl+a r", "reload-config"),
             ("ctrl+a d", "detach"),
         ],
     };
@@ -1143,6 +1145,19 @@ mod tests {
         let text = toml::to_string_pretty(&c).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(c, back);
+    }
+
+    #[test]
+    fn every_preset_reloads_the_config_with_the_prefix_and_r() {
+        for (p, prefix) in [
+            (KeysPreset::Vim, "ctrl+t"),
+            (KeysPreset::Tmux, "ctrl+b"),
+            (KeysPreset::Screen, "ctrl+a"),
+        ] {
+            let map = preset_keys(p);
+            let got = map.get(&format!("{prefix} r")).map(String::as_str);
+            assert_eq!(got, Some("reload-config"), "{p:?}");
+        }
     }
 
     #[test]

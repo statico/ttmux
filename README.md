@@ -126,6 +126,7 @@ or `general.keys-preset`. To change one key, add it under `[keys]`.
 | Jump to a tab or pane | `"` | `w` or `s` | `"` |
 | Send the prefix | `t` | `ctrl+b` | `a` |
 | Settings | `,` | | |
+| Reload the config | `r` | `r` | `r` |
 | Help | `?` | `?` | `?` |
 | Detach | `d` | `d` | `d` |
 | Quit ttmux | `Q` | | |
