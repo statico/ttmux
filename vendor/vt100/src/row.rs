@@ -71,6 +71,11 @@ impl Row {
     }
 
     pub fn resize(&mut self, len: u16, cell: crate::Cell) {
+        // Not left to `Vec::resize`: a wide character the new edge cuts in
+        // half has to go, or whatever next looks for its other half panics.
+        if len < self.cols() {
+            self.truncate(len);
+        }
         self.cells.resize(usize::from(len), cell);
         self.wrapped = false;
     }

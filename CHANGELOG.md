@@ -30,6 +30,8 @@
 - A split made while `ttmux connect` is reconnecting no longer breaks the
   connection.
 - A client that attaches gets the cursor shape that the program asked for.
+- Making a pane narrower through the middle of a wide character no longer
+  crashes the server when that line is next edited.
 
 ## 1.4.1 — 2026-12-23
 

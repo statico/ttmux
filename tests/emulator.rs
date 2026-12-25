@@ -99,3 +99,15 @@ fn text_wraps_on_tiny_screens() {
     p.process("a界b界".as_bytes());
     p.process(b"\x1b[1;1r\x1b[1;1Habc");
 }
+
+#[test]
+fn narrowing_through_a_wide_character_leaves_no_half_of_it() {
+    // What a shell does on SIGWINCH: back to the margin, then erase or redraw.
+    for redraw in ["\r\x1b[K", "\rabcd", "\r\x1b[P", "\x1b[1;3H\x1b[X"] {
+        let mut p = Parser::new(3, 4, 10);
+        p.process("ab界".as_bytes());
+        p.screen_mut().set_size(3, 3);
+        assert!(!p.screen().cell(0, 2).unwrap().is_wide(), "{redraw:?}");
+        p.process(redraw.as_bytes());
+    }
+}

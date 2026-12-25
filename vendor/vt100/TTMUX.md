@@ -20,3 +20,5 @@ can fix what its panes run into. Changes from upstream:
   reply can end the same way.
 - Text that wraps on a one-row screen, or a wide character on a
   one-column screen, no longer underflows and panics.
+- Narrowing the screen through the middle of a wide character clears it,
+  rather than leave half of one for a later edit to panic on.
