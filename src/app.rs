@@ -1184,9 +1184,7 @@ impl App {
             }
         }
         self.tabs.remove(i);
-        // Every index past `i` has shifted, so the remembered one now points
-        // at a different tab. Forget it rather than jump somewhere arbitrary.
-        self.last_tab = None;
+        self.tabs_renumbered();
         if self.tabs.is_empty() {
             self.quit = true;
             return;
@@ -1195,6 +1193,14 @@ impl App {
             self.tab = self.tab.saturating_sub(1).min(self.tabs.len() - 1);
         }
         self.relayout();
+    }
+
+    /// The last tab and the one the mouse holds are remembered by position,
+    /// and the positions just changed what they hold. Forget both rather than
+    /// act on an arbitrary tab.
+    fn tabs_renumbered(&mut self) {
+        self.last_tab = None;
+        self.tab_grab = None;
     }
 
     fn select_tab(&mut self, i: usize) {
@@ -1699,7 +1705,7 @@ impl App {
                     t if t == b => a,
                     t => t,
                 };
-                self.last_tab = None;
+                self.tabs_renumbered();
                 self.relayout();
                 Ok(String::new())
             }
@@ -1722,7 +1728,7 @@ impl App {
                         t
                     }
                 };
-                self.last_tab = None;
+                self.tabs_renumbered();
                 self.relayout();
                 Ok(String::new())
             }
@@ -2280,9 +2286,7 @@ impl App {
                 };
                 if let Some(to) = to {
                     self.tabs.swap(self.tab, to);
-                    // `last_tab` names a position, and both positions just
-                    // changed what they hold.
-                    self.last_tab = None;
+                    self.tabs_renumbered();
                     self.tab = to;
                 }
             }
@@ -5498,6 +5502,25 @@ mod tests {
         a.on_mouse(mouse(MouseEventKind::Up(MouseButton::Left), last.end - 1))
             .unwrap();
         assert_eq!(a.tab_grab, None);
+    }
+
+    #[test]
+    fn a_held_tab_is_not_swapped_for_another_when_one_closes() {
+        let (mut a, mut term, _) = app_holding_a_pane();
+        mouse_at(&mut a, RELEASE, 40, 10);
+        let (_, row, r) = a.tab_hits[1].clone();
+        mouse_at(
+            &mut a,
+            MouseEventKind::Down(MouseButton::Left),
+            r.start,
+            row,
+        );
+        // Both programs in "aa" exit.
+        a.close_tab_at(0);
+        a.draw(&mut term, &mut FakeHost::default()).unwrap();
+        let x = a.tab_hits[0].2.start;
+        mouse_at(&mut a, MouseEventKind::Drag(MouseButton::Left), x, row);
+        assert_eq!(tab_names(&a), ["bb", "cc"], "\"bb\" is held, over itself");
     }
 
     /// Tabs "aa", "bb" and "cc" with two panes in the first, and the focused

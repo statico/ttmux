@@ -83,6 +83,7 @@
 - A click under an open list or prompt no longer changes the focused pane or reaches the program there.
 - A floating pane that is docked while you drag it is let go.
 - A divider you hold is let go when a pane opens, closes or floats, so the drag no longer moves another divider.
+- A tab you hold is let go when another tab closes or moves, so the drag no longer moves the wrong tab.
 
 ## 1.4.1 — 2026-12-23
 
