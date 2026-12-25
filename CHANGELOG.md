@@ -21,6 +21,8 @@
   Before, it wrote the defaults over it.
 - A key or click whose action fails shows a note. Before, it ended the session:
   a split was enough if the shell in the config did not exist.
+- A server that ran out of open files accepts new clients again later. Before,
+  it stopped listening for good.
 
 ## 1.4.1 — 2026-12-23
 

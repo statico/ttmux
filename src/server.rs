@@ -359,7 +359,12 @@ impl Host for ServerHost {
 
 fn accept_loop(listener: UnixListener, hub: Arc<Hub>) {
     for stream in listener.incoming() {
-        let Ok(stream) = stream else { break };
+        // Out of files, or a caller that has already hung up. Either passes,
+        // and a server that stopped listening could never be reached again.
+        let Ok(stream) = stream else {
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        };
         let hub = hub.clone();
         thread::spawn(move || client_thread(stream, hub));
     }

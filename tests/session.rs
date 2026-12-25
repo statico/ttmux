@@ -23,6 +23,11 @@ struct Session {
 
 impl Session {
     fn start() -> Session {
+        Session::start_with(Command::new(env!("CARGO_BIN_EXE_ttmux")))
+    }
+
+    /// `ttmux`, or something that runs it with the same arguments.
+    fn start_with(mut ttmux: Command) -> Session {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("s.sock");
         // An empty config: the app falls back to defaults rather than
@@ -30,7 +35,7 @@ impl Session {
         // open the first-run welcome over the keys a test sends.
         let cfg = dir.path().join("config.toml");
         std::fs::write(&cfg, "").unwrap();
-        let status = Command::new(env!("CARGO_BIN_EXE_ttmux"))
+        let status = ttmux
             .args(["new", "-d", "-s", "test"])
             .env("TTMUX_SOCKET", &sock)
             .env("TTMUX_CONFIG", &cfg)
@@ -328,4 +333,27 @@ fn a_split_that_cannot_start_a_shell_keeps_the_session() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(proof.exists(), "a failed split ended the session");
+}
+
+#[test]
+fn running_out_of_files_does_not_shut_the_door_for_good() {
+    let mut sh = Command::new("sh");
+    sh.args(["-c", "ulimit -n 40; exec \"$0\" \"$@\""])
+        .arg(env!("CARGO_BIN_EXE_ttmux"));
+    let s = Session::start_with(sh);
+    drop(s.attach(80, 24));
+
+    // More callers than the server has files for, then they all leave.
+    let crowd: Vec<_> = (0..40)
+        .filter_map(|_| UnixStream::connect(&s.sock).ok())
+        .collect();
+    std::thread::sleep(Duration::from_millis(500));
+    drop(crowd);
+    std::thread::sleep(Duration::from_millis(500));
+
+    assert!(
+        UnixStream::connect(&s.sock).is_ok(),
+        "nobody can attach to this session again"
+    );
+    s.attach(100, 40).wait_for_column(99);
 }
