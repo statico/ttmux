@@ -558,12 +558,8 @@ impl Layout {
                 *p = a;
             }
         }
-        // The zoom is on the slot, not the pane, so it follows the swap.
-        if self.zoomed == Some(a) {
-            self.zoomed = Some(b);
-        } else if self.zoomed == Some(b) {
-            self.zoomed = Some(a);
-        }
+        // A zoom stays on its pane, which is the focused one: on the slot, it
+        // would show the other pane while the keys still went to this one.
         true
     }
 
@@ -2170,11 +2166,13 @@ mod tests {
     }
 
     #[test]
-    fn swapping_the_zoomed_pane_keeps_the_zoom_on_its_slot() {
+    fn swapping_the_zoomed_pane_leaves_it_zoomed() {
         let mut l = grid();
+        let slot = l.rect_of(4);
         l.set_zoom(Some(1));
         assert!(l.swap(1, 4));
-        assert_eq!(l.zoomed, Some(4));
-        assert_eq!(l.geometry(), vec![(4, AREA)]);
+        assert_eq!(l.geometry(), vec![(1, AREA)]);
+        l.set_zoom(None);
+        assert_eq!(l.rect_of(1), slot, "the swap shows after the zoom");
     }
 }

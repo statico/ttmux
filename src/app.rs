@@ -5649,6 +5649,23 @@ mod tests {
     }
 
     #[test]
+    fn a_swap_while_zoomed_keeps_the_focused_pane_on_screen() {
+        for line in ["run swap-next", "swap-pane -s %1 -t %2"] {
+            let mut a = app();
+            a.dispatch(Action::Split(Dir::Right)).unwrap();
+            run(&mut a, "select-pane -t %1").unwrap();
+            a.dispatch(Action::ToggleZoom).unwrap();
+            run(&mut a, line).unwrap();
+            let shown: Vec<PaneId> = a.tabs[0].layout.geometry().iter().map(|g| g.0).collect();
+            assert!(
+                shown.contains(&a.focus()),
+                "{line}: typing goes to %{} but the screen shows {shown:?}",
+                a.focus()
+            );
+        }
+    }
+
+    #[test]
     fn a_paste_is_bracketed_only_when_the_guest_enabled_2004() {
         // The pty echoes what ttmux writes to it, escapes included (as `^[`),
         // so the pane's own screen shows exactly what was sent. The guest

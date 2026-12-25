@@ -58,6 +58,8 @@
   room. Before, panes that did not fit beside the focused one were lost.
 - A name that you give to a remote tab here stays when something changes on the
   remote host.
+- Swapping a zoomed pane keeps that pane zoomed. Before, the screen showed the
+  other pane while your typing went to the first.
 
 ## 1.4.1 — 2026-12-23
 
