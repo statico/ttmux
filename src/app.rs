@@ -3147,6 +3147,7 @@ impl App {
                 if let Some(id) = self.tabs[self.tab].layout.pane_at(x, y) {
                     self.set_focus(id);
                 }
+                self.forward_mouse(ev);
             }
             _ => self.forward_mouse(ev),
         }
@@ -5902,6 +5903,27 @@ mod tests {
                 a.draw(&mut term, &mut FakeHost::default()).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn focus_follows_mouse_still_tells_the_program_where_the_pointer_is() {
+        let mut a = app_running("stty -echo; printf '\\033[?1003h\\033[?1006hok'; cat -v");
+        a.cfg.general.focus_follows_mouse = true;
+        assert!(pump_until(&mut a, |a| {
+            wants_mouse(a.slots[&a.focus()].pane.screen())
+        }));
+        mouse_at(&mut a, MouseEventKind::Moved, 5, 5);
+        a.slots.get_mut(&1).unwrap().pane.send(b"\n");
+        assert!(
+            pump_until(&mut a, |a| {
+                a.slots[&a.focus()]
+                    .pane
+                    .screen()
+                    .contents()
+                    .contains("[<35;")
+            }),
+            "the program never heard of the pointer moving"
+        );
     }
 
     #[test]
