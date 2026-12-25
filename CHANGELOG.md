@@ -38,6 +38,8 @@
   oldest go to scrollback. Before, the newest were deleted.
 - Ctrl+C in the middle of a kitty image no longer hides the prompt.
 - A window title with a `;` in it is no longer ignored.
+- After `ttmux upgrade`, closing a pane stops its background jobs, as it did
+  before the upgrade.
 
 ## 1.4.1 — 2026-12-23
 

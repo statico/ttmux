@@ -1528,6 +1528,52 @@ mod tests {
     }
 
     #[test]
+    fn kill_reaches_the_jobs_of_an_adopted_pane() {
+        // As `ttmux upgrade` does it: the shell, its pty and a job in a
+        // process group of its own pass to a server that did not start them.
+        let mut old = pane(
+            "set -m; (trap '' HUP; exec sleep 32) & echo \"job=$!\"; printf 'up'; wait",
+            40,
+            10,
+        );
+        assert!(pump_until(&mut old, |p| p
+            .screen()
+            .contents()
+            .contains("up")));
+        let (pid, fd, replay) = old.handover().unwrap();
+        let snap = crate::migrate::PaneSnap {
+            pid,
+            replay,
+            cols: 40,
+            rows: 10,
+            ..Default::default()
+        };
+        let mut p = Pane::adopt(&snap, fd, 100).unwrap();
+        let job: libc::pid_t = p
+            .screen()
+            .contents()
+            .split("job=")
+            .nth(1)
+            .and_then(|s| s.split_whitespace().next())
+            .and_then(|s| s.parse().ok())
+            .expect("the job's pid");
+        // The old server exits without touching its panes.
+        std::mem::forget(old);
+        // This process is still the shell's parent, so only reaping it here
+        // makes its pid go away, as launchd or init would.
+        p.kill();
+        unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(job, 0) } == 0 {
+            if Instant::now() > deadline {
+                unsafe { libc::kill(job, libc::SIGKILL) };
+                panic!("the job survived kill()");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
     fn cursor_and_status_queries_are_answered() {
         let mut p = vt100::Parser::new_with_callbacks(10, 20, 0, Sink::default());
         p.process(b"\x1b[3;5H\x1b[6n\x1b[5n\x1b[c\x1b[?6n");
@@ -1722,9 +1768,27 @@ impl MasterPty for AdoptedMaster {
         Some(self.fd.as_raw_fd())
     }
 
+    /// `Pane::kill` finds the pane's background jobs by it.
     fn tty_name(&self) -> Option<PathBuf> {
-        None
+        pts_name(self.fd.as_raw_fd())
     }
+}
+
+/// The path of the slave that belongs to a pty master. Not `ptsname`, which
+/// answers in a buffer every thread shares: what is on this tty gets killed.
+fn pts_name(master: RawFd) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    // The size TIOCPTYGNAME writes, and plenty for `/dev/pts/N`.
+    let mut buf = [0 as libc::c_char; 128];
+    #[cfg(target_os = "macos")]
+    let err = unsafe { libc::ioctl(master, libc::TIOCPTYGNAME.into(), buf.as_mut_ptr()) };
+    #[cfg(not(target_os = "macos"))]
+    let err = unsafe { libc::ptsname_r(master, buf.as_mut_ptr(), buf.len()) };
+    if err != 0 {
+        return None;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) };
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(name.to_bytes())))
 }
 
 /// A shell this process did not spawn, so `wait` is not available: it is
