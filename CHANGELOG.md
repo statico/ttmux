@@ -149,6 +149,7 @@
 - A `split-window` that fails because there is no room no longer changes the window
   you are looking at.
 - `last-w`, `next-w`, `previous-w` and `move-p` work as short forms.
+- Three recipes in `API.md` now do what they say when you run them in a pane.
 
 ## 1.4.1 — 2026-12-23
 

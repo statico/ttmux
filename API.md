@@ -735,13 +735,14 @@ ttmux display-message 'build log is in /tmp/build.log'
 ```
 #!/bin/sh
 ttmux new-window -n work
+unset TTMUX_PANE  # from here on, act on the new window and not on this pane
 ttmux rename-pane editor
 server=$(ttmux split-window -h 'npm run dev')
 ttmux rename-pane -t "$server" server
 logs=$(ttmux split-window -v 'tail -f log/dev.log')
 ttmux rename-pane -t "$logs" logs
 ttmux select-layout main-vertical
-ttmux select-pane -t "$TTMUX_PANE"
+ttmux select-pane -L
 ```
 
 ### Drive a long-running agent pane and watch for output
@@ -776,14 +777,13 @@ scratch=$(ttmux break-pane -t %3)
 ttmux rename-window -t "$scratch" scratch
 ttmux move-window -s scratch -t 1
 ttmux join-pane -s %3 -t 2
-ttmux select-window -t 2
+ttmux select-pane -t %3
 ```
 
 ### Zoom one pane for a demo, then restore the layout
 
 ```
-ttmux select-pane -t %2
-ttmux resize-pane -Z
+ttmux resize-pane -t %2 -Z
 ttmux set-option appearance.gap 1
 sleep 300
 ttmux run toggle-zoom
