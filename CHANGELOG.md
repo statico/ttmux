@@ -69,6 +69,8 @@
   `vim "{}"`. The built-in commands were not affected.
 - Settings: a new key for a binding with a prefix keeps the prefix. Before,
   `ctrl+t z` changed to `x` took plain `x` away from your shell.
+- Settings: <kbd>d</kbd> does nothing while you are in the list of sections.
+  Before, it unbound a key or deleted a command that was not highlighted.
 
 ## 1.4.1 — 2026-12-23
 

@@ -823,6 +823,8 @@ impl Settings {
                     None => {}
                 }
             }
+            // No row is highlighted while the sections have the focus.
+            KeyCode::Char('d') if self.focus == Focus::Sections => {}
             KeyCode::Char('d') if self.section == KEYS => {
                 if let Some(b) = cfg.keymap().0.keys().nth(self.row).map(|b| b.to_string()) {
                     unbind(cfg, &b);
@@ -1855,6 +1857,7 @@ mod tests {
     fn d_unbinds_instead_of_dropping_the_override() {
         let (mut s, mut cfg) = (Settings::new(), Config::default());
         s.section = KEYS;
+        s.focus = Focus::Fields;
         s.row = krow(&cfg, "alt+left");
         let n = fields(&cfg, KEYS).len();
         assert_eq!(s.on_key(c('d'), &mut cfg), Outcome::Apply);
@@ -1910,6 +1913,16 @@ mod tests {
         assert_eq!(s.notice, None);
         s.saved(Err("save failed: denied".into()));
         assert_eq!(s.error.as_deref(), Some("save failed: denied"));
+    }
+
+    #[test]
+    fn d_does_nothing_while_the_sections_have_the_focus() {
+        for (section, row) in [(KEYS, 0), (OPEN, 1)] {
+            let (mut s, mut cfg) = (Settings::new(), Config::default());
+            (s.section, s.row) = (section, row);
+            assert_eq!(s.on_key(c('d'), &mut cfg), Outcome::Continue);
+            assert_eq!(cfg, Config::default(), "section {section}");
+        }
     }
 
     #[test]
