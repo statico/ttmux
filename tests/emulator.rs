@@ -109,6 +109,27 @@ fn a_shorter_screen_keeps_the_newest_lines_and_the_cursor() {
 }
 
 #[test]
+fn tab_stops_can_be_set_and_cleared() {
+    // What `tabs -4` sends, on a screen of 20 columns.
+    let mut p = screen("\r\x1b[3g\x1bH    \x1bH    \x1bH    \x1bH    \x1bH\r");
+    p.process(b"\ta\tb\t\tc");
+    assert_eq!(p.screen().contents(), "    a   b       c");
+    // Back by one stop, by two, and on by two.
+    p.process(b"\x1b[2K\x1b[1;11H\x1b[ZB\x1b[2ZA\x1b[2IC");
+    assert_eq!(p.screen().contents(), "    A   B   C");
+    // Clear the stop at column 4.
+    p.process(b"\x1b[2K\x1b[1;5H\x1b[g\r\ta");
+    assert_eq!(p.screen().contents(), "        a");
+    // The columns of a wider screen have stops too, and a reset brings back
+    // the first ones.
+    p.screen_mut().set_size(5, 40);
+    p.process(b"\x1b[1;22H\tb");
+    assert_eq!(p.screen().cell(0, 24).unwrap().contents(), "b");
+    p.process(b"\x1bc\ta");
+    assert_eq!(p.screen().contents(), "        a");
+}
+
+#[test]
 fn a_new_height_leaves_long_lines_as_they_were() {
     // A line that filled its row and has not wrapped yet.
     for rows in [3, 6] {

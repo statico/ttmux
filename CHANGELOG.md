@@ -178,6 +178,7 @@
   for long lines, draw all of it and not one character.
 - Programs can turn off line wrapping (`tput rmam`).
 - `CSI s` and `CSI u` save and restore the cursor.
+- Programs can set and clear tab stops, as `tabs -4` does.
 
 ## 1.4.1 — 2026-12-23
 

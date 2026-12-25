@@ -43,6 +43,8 @@ can fix what its panes run into. Changes from upstream:
 - `Callbacks::unhandled_osc` is told whether the OSC ended with BEL, so a
   reply can end the same way.
 - An OSC over 16 MB is dropped, not collected for ever.
+- Tab stops: `ESC H` sets one, `CSI g` clears it and `CSI 3 g` all of them, as
+  the `tabs` command does. `CSI I` and `CSI Z` move forward and back by them.
 - Text that wraps on a one-row screen, or a wide character on a
   one-column screen, no longer underflows and panics.
 - Narrowing the screen through the middle of a wide character clears it,

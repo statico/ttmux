@@ -73,6 +73,8 @@ pub struct Screen {
     saved_charsets: Charsets,
     /// The character `CSI b` repeats.
     last_char: Option<char>,
+    /// Whether each column is a tab stop.
+    tab_stops: Vec<bool>,
 
     modes: u8,
     mouse_protocol_mode: MouseProtocolMode,
@@ -95,6 +97,7 @@ impl Screen {
             charsets: Charsets::default(),
             saved_charsets: Charsets::default(),
             last_char: None,
+            tab_stops: (0..size.cols).map(|col| col % 8 == 0).collect(),
 
             modes: 0,
             mouse_protocol_mode: MouseProtocolMode::default(),
@@ -107,6 +110,10 @@ impl Screen {
         self.grid.set_size(crate::grid::Size { rows, cols });
         self.alternate_grid
             .set_size(crate::grid::Size { rows, cols });
+        // A narrower screen keeps the stops for when it is wide again.
+        let known = self.tab_stops.len();
+        self.tab_stops
+            .extend((known..usize::from(cols)).map(|col| col % 8 == 0));
     }
 
     /// Returns the current size of the terminal.
@@ -1104,7 +1111,7 @@ impl Screen {
     }
 
     pub(crate) fn tab(&mut self) {
-        self.grid_mut().col_tab();
+        self.cht(1);
     }
 
     pub(crate) fn lf(&mut self) {
@@ -1144,6 +1151,12 @@ impl Screen {
     // SI and SO
     pub(crate) fn shift_charset(&mut self, g: usize) {
         self.charsets.active = g;
+    }
+
+    // ESC H
+    pub(crate) fn hts(&mut self) {
+        let (_, col) = self.cursor_position();
+        self.tab_stops[usize::from(col)] = true;
     }
 
     // ESC =
@@ -1297,6 +1310,40 @@ impl Screen {
     pub(crate) fn sd(&mut self, count: u16) {
         let attrs = self.attrs;
         self.grid_mut().scroll_down(count, attrs);
+    }
+
+    // CSI I
+    pub(crate) fn cht(&mut self, count: u16) {
+        let last = self.grid().size().cols - 1;
+        let mut col = self.grid().pos().col;
+        for _ in 0..count.min(last + 1) {
+            col = (col.saturating_add(1)..last)
+                .find(|&col| self.tab_stops[usize::from(col)])
+                .unwrap_or(last);
+        }
+        self.grid_mut().col_set(col);
+    }
+
+    // CSI Z
+    pub(crate) fn cbt(&mut self, count: u16) {
+        let (_, mut col) = self.cursor_position();
+        for _ in 0..count.min(col) {
+            col = (0..col)
+                .rev()
+                .find(|&col| self.tab_stops[usize::from(col)])
+                .unwrap_or(0);
+        }
+        self.grid_mut().col_set(col);
+    }
+
+    // CSI g
+    pub(crate) fn tbc(&mut self, mode: u16) {
+        let (_, col) = self.cursor_position();
+        match mode {
+            0 => self.tab_stops[usize::from(col)] = false,
+            3 => self.tab_stops.fill(false),
+            _ => {}
+        }
     }
 
     // CSI X
