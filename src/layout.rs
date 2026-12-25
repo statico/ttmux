@@ -311,6 +311,7 @@ impl Layout {
                     return false;
                 }
                 let first = matches!(dir, Some(Dir::Left) | Some(Dir::Up));
+                self.release_divider();
                 if let Some(root) = self.root.as_mut() {
                     split_leaf(root, near, id, axis, first);
                 }
@@ -332,6 +333,7 @@ impl Layout {
 
     /// Remove a pane; its sibling collapses into its place.
     pub fn remove(&mut self, id: PaneId) {
+        self.release_divider();
         if let Some(root) = self.root.take() {
             self.root = remove_leaf(root, id);
         }
@@ -575,6 +577,7 @@ impl Layout {
         if p == Preset::Tree || leaves.is_empty() {
             return;
         }
+        self.release_divider();
         self.root = Some(build_preset(p, &leaves));
     }
 
@@ -612,6 +615,7 @@ impl Layout {
 
     /// Float a tiled pane on top, or dock a floating one back into the tree.
     pub fn toggle_float(&mut self, id: PaneId) {
+        self.release_divider();
         if self.explicit.contains(&id) {
             let leaves = self.leaves();
             match leaves.last().copied() {
@@ -935,6 +939,14 @@ impl Layout {
             }
         }
         self.drag = None;
+    }
+
+    /// Let go of a held divider. It is held by its place in the tree, which
+    /// is another divider's once the tree changes shape.
+    fn release_divider(&mut self) {
+        self.drag = self
+            .drag
+            .filter(|d| !matches!(d.kind, DragKind::Divider(_) | DragKind::Corner { .. }));
     }
 
     /// The pane being moved by a drag, tiled or floating, and where the
@@ -1986,6 +1998,29 @@ mod tests {
         assert_eq!(l.rect_of(4).unwrap().h, 6);
         assert_eq!(l.rect_of(1).unwrap().h, 12, "the left column moved too");
         assert_exact(&l);
+    }
+
+    #[test]
+    fn a_held_divider_is_let_go_when_the_tree_changes_shape() {
+        let changes: [fn(&mut Layout); 4] = [
+            |l| l.remove(1),
+            |l| assert!(l.insert(5, Some(1), Some(Dir::Left))),
+            |l| l.toggle_float(1),
+            |l| l.set_preset(Preset::EvenVertical),
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            // Four columns, held by the line between 2 and 3.
+            let mut l = Layout::new(AREA);
+            l.insert(1, None, None);
+            for id in 2..=4 {
+                assert!(l.insert(id, Some(id - 1), Some(Dir::Right)));
+            }
+            assert!(l.drag_start(l.rect_of(3).unwrap().x, 12));
+            change(&mut l);
+            let before = l.geometry();
+            l.drag_to(50, 20);
+            assert_eq!(l.geometry(), before, "change {i} moved another divider");
+        }
     }
 
     #[test]
