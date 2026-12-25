@@ -943,4 +943,19 @@ mod tests {
             b"\x1b[<70;1;1M"
         );
     }
+
+    #[test]
+    fn a_shift_tab_binding_fires_however_it_is_spelled() {
+        for spelled in ["shift+tab", "backtab", "shift+backtab"] {
+            let mut cfg = Config::default();
+            cfg.keys.insert(spelled.into(), "new-tab".into());
+            // What crossterm makes of `ESC [ Z`, and of the kitty form.
+            let ev = key(KeyCode::BackTab, KeyModifiers::SHIFT);
+            assert_eq!(
+                Keys::new(&cfg).resolve(ev),
+                Resolution::Action(Action::NewTab),
+                "{spelled}"
+            );
+        }
+    }
 }

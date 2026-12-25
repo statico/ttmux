@@ -41,6 +41,13 @@ impl Chord {
                 mods.insert(KeyModifiers::SHIFT);
                 KeyCode::Char(c.to_ascii_lowercase())
             }
+            // Shift+tab comes as `BackTab` with the shift bit set.
+            KeyCode::Tab | KeyCode::BackTab
+                if ev.code == KeyCode::BackTab || mods.contains(KeyModifiers::SHIFT) =>
+            {
+                mods.remove(KeyModifiers::SHIFT);
+                KeyCode::BackTab
+            }
             other => other,
         };
         Self { code, mods }
@@ -144,7 +151,7 @@ impl FromStr for Chord {
             c if c.chars().count() == 1 => KeyCode::Char(c.chars().next().unwrap()),
             other => return Err(format!("unknown key: {other}")),
         };
-        Ok(Chord { code, mods })
+        Ok(Chord::from_event(KeyEvent::new(code, mods)))
     }
 }
 

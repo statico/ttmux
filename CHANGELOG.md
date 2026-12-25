@@ -105,6 +105,7 @@
   over 16 MB, such as a very large clipboard copy, is dropped.
 - Keys that you type while a client attaches reach the pane. Arrow keys and pastes
   in that half second are still lost.
+- A key binding on `shift+tab` or `backtab` works.
 
 ## 1.4.1 — 2026-12-23
 
