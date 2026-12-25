@@ -63,20 +63,20 @@ fn run() -> Result<ExitCode> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => {
-                print!("{USAGE}\n{}", script::usage());
+                ttmux::say(format_args!("{USAGE}\n{}", script::usage()));
                 return Ok(ExitCode::SUCCESS);
             }
             "-V" | "--version" => {
-                println!("ttmux {}", env!("CARGO_PKG_VERSION"));
+                ttmux::say(concat!("ttmux ", env!("CARGO_PKG_VERSION"), "\n"));
                 return Ok(ExitCode::SUCCESS);
             }
             "--where" => {
-                println!("{}", ttmux::config::config_path().display());
+                ttmux::say(format_args!("{}\n", ttmux::config::config_path().display()));
                 return Ok(ExitCode::SUCCESS);
             }
             "--print-config" => {
                 let cfg = ttmux::config::Config::default();
-                print!("{}", toml::to_string_pretty(&cfg)?);
+                ttmux::say(toml::to_string_pretty(&cfg)?);
                 return Ok(ExitCode::SUCCESS);
             }
             "--no-daemon" => no_daemon = true,
@@ -230,7 +230,7 @@ fn script_command(verb: &str, rest: Vec<String>) -> ExitCode {
         .any(|a| a == "--help" || (a == "-h" && !short_h))
     {
         if let Some(text) = script::help(verb) {
-            print!("{text}");
+            ttmux::say(text);
             return ExitCode::SUCCESS;
         }
     }
@@ -246,15 +246,15 @@ fn script_command(verb: &str, rest: Vec<String>) -> ExitCode {
         Ok(Cmd::ListSessions { json }) => {
             ttmux::proto::cleanup_stale();
             let here = std::env::var("TTMUX_SESSION").ok();
-            print!("{}", ttmux::proto::sessions_report(json, here.as_deref()));
+            ttmux::say(ttmux::proto::sessions_report(json, here.as_deref()));
             return ExitCode::SUCCESS;
         }
         Ok(Cmd::ListCommands { json: true }) => {
-            print!("{}", script::commands_json());
+            ttmux::say(script::commands_json());
             return ExitCode::SUCCESS;
         }
         Ok(Cmd::ListCommands { json: false }) => {
-            print!("{}", script::usage());
+            ttmux::say(script::usage());
             return ExitCode::SUCCESS;
         }
         Ok(_) => {}
@@ -267,7 +267,7 @@ fn script_command(verb: &str, rest: Vec<String>) -> ExitCode {
     };
     if !text.is_empty() {
         if code == script::EXIT_OK {
-            print!("{}", ends_with_newline(text));
+            ttmux::say(ends_with_newline(text));
         } else {
             eprintln!("ttmux: {}", text.trim_end());
         }

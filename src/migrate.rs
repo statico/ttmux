@@ -296,7 +296,9 @@ pub fn upgrade(session: &str) -> Result<()> {
         let gave_up = !pending.exists();
         if let Some((version, pid)) = describe(&path) {
             if pid != before {
-                println!("session {session:?} is now served by ttmux {version} (pid {pid})");
+                crate::say(format_args!(
+                    "session {session:?} is now served by ttmux {version} (pid {pid})\n"
+                ));
                 // The new server has this process's identity, and inside a
                 // pane that is the one the session already had.
                 if let Some(why) = crate::mac::complaint() {

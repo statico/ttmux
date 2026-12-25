@@ -586,6 +586,27 @@ fn the_cli_answers_without_a_terminal() {
 }
 
 #[test]
+fn a_reader_that_stops_early_is_not_a_crash() {
+    for args in [
+        &["--print-config"][..],
+        &["--help"],
+        &["list-commands"],
+        &["split-window", "--help"],
+    ] {
+        // `ttmux ... | true`, without the race to be first.
+        let (out, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(reader);
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))
+            .args(args)
+            .stdout(std::os::fd::OwnedFd::from(out))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{args:?}: {} {err}", run.status);
+    }
+}
+
+#[test]
 fn ctrl_backslash_reaches_the_pane_from_a_terminal_without_the_kitty_protocol() {
     let mut h = Harness::start(80, 24);
     // Answer the query every terminal answers, and not the kitty one.

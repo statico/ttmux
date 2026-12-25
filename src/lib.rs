@@ -33,6 +33,14 @@ pub static LOG: AtomicBool = AtomicBool::new(false);
 /// `general.debug`, for threads that have no `App` to ask.
 pub static DEBUG: AtomicBool = AtomicBool::new(false);
 
+/// `print!`, which panics when the reader has left: `ttmux ls | head -1`.
+pub fn say(text: impl std::fmt::Display) {
+    use std::io::Write;
+    if let Err(e) = write!(std::io::stdout(), "{text}") {
+        assert!(e.kind() == std::io::ErrorKind::BrokenPipe, "stdout: {e}");
+    }
+}
+
 /// A line in the session log, stamped with the UTC time of day.
 pub fn log(msg: impl std::fmt::Display) {
     if LOG.load(Ordering::Relaxed) {
