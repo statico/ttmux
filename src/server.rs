@@ -20,7 +20,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use crossterm::event::Event;
 use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::{Buffer, Cell, CellDiffOption};
+use ratatui::buffer::{Buffer, Cell, CellDiffOption, CellWidth};
 use ratatui::layout::{Position, Size};
 use ratatui::style::Style;
 use ratatui::Terminal;
@@ -697,10 +697,17 @@ fn snapshot(screen: &Buffer) -> Vec<WireCell> {
     let area = screen.area;
     let mut out = Vec::new();
     for y in area.top()..area.bottom() {
+        let mut covered = 0;
         for x in area.left()..area.right() {
             let Some(cell) = screen.cell((x, y)) else {
                 continue;
             };
+            // Under the right half of a wide glyph. ratatui never sends that
+            // cell, so what is stored there is from some older frame.
+            if x < covered {
+                continue;
+            }
+            covered = x.saturating_add(cell.cell_width());
             if cell.diff_option == CellDiffOption::Skip || cell == &Cell::EMPTY {
                 continue;
             }
@@ -1095,5 +1102,45 @@ mod tests {
         drop(rx);
         hub.broadcast(&ServerMsg::Clear);
         assert!(hub.state.lock().unwrap().clients.is_empty());
+    }
+
+    #[test]
+    fn a_new_client_does_not_see_what_a_wide_glyph_covered() {
+        let hub = Arc::new(Hub {
+            state: Mutex::new(State {
+                clients: vec![],
+                size: (4, 1),
+                screen: Buffer::empty(ratatui::layout::Rect::new(0, 0, 4, 1)),
+                cursor: None,
+                next_id: 1,
+                writers: vec![],
+            }),
+            events: mpsc::channel().0,
+            jobs: mpsc::channel().0,
+            kill: AtomicBool::new(false),
+            colours: Mutex::new(None),
+            env: Mutex::new(None),
+            handovers: Mutex::new(vec![]),
+            mirrors: mpsc::channel().0,
+        });
+        let mut term = Terminal::new(WireBackend {
+            hub: hub.clone(),
+            cursor: Position::ORIGIN,
+        })
+        .unwrap();
+        for line in [["a", "b", "c", "d"], ["世", "", "c", "d"]] {
+            term.draw(|f| {
+                for (x, s) in (0..).zip(line) {
+                    crate::render::put_cell(f.buffer_mut(), x, 0, s, Style::new());
+                }
+            })
+            .unwrap();
+        }
+
+        // The cells go to a terminal in order, and the glyph moves its
+        // cursor two columns: a leftover `b` would push `c` and `d` along.
+        let screen = &hub.state.lock().unwrap().screen;
+        let row: String = snapshot(screen).into_iter().map(|c| c.symbol).collect();
+        assert_eq!(row, "世cd");
     }
 }

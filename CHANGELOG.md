@@ -23,6 +23,8 @@
   a split was enough if the shell in the config did not exist.
 - A server that ran out of open files accepts new clients again later. Before,
   it stopped listening for good.
+- Rows with wide characters are no longer garbled when a client attaches or
+  catches up.
 
 ## 1.4.1 — 2026-12-23
 
