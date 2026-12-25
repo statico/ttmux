@@ -74,13 +74,21 @@ struct Sink {
     marks_commands: bool,
 }
 
-/// A shell prompt, as OSC 133 `A` marks it.
+/// The line the cursor is on, counted as `scrolled_off` counts.
+fn line_of_cursor(screen: &vt100::Screen) -> isize {
+    screen.scrolled_off() as isize + screen.cursor_position().0 as isize
+}
+
+/// A shell prompt, as OSC 133 `A` marks it, or from where the shell turned
+/// autowrap off to break its lines itself, as elvish does.
 #[derive(Debug, Clone, Copy)]
 struct Prompt {
     /// Where it starts, counted as `scrolled_off` counts.
     line: isize,
     /// How much of it the shell draws again after a resize.
     redraw: Redraw,
+    /// Known from autowrap alone, which any program may turn off.
+    unwrapped: bool,
     /// The process group in front when it was drawn, once `pump` has looked.
     owner: Option<Option<libc::pid_t>>,
 }
@@ -292,6 +300,17 @@ impl vt100::Callbacks for Sink {
                         1004 => self.focus_events = on,
                         2026 => self.synced = on.then(Instant::now),
                         2031 => self.theme_reports = on,
+                        7 if on => {
+                            self.prompt.take_if(|p| p.unwrapped);
+                        }
+                        7 if !screen.alternate_screen() => {
+                            self.prompt.get_or_insert(Prompt {
+                                line: line_of_cursor(screen),
+                                redraw: Redraw::All,
+                                unwrapped: true,
+                                owner: None,
+                            });
+                        }
                         _ => {}
                     }
                 }
@@ -408,12 +427,13 @@ impl vt100::Callbacks for Sink {
                 if !screen.alternate_screen() && !options.contains(&&b"k=s"[..]) {
                     let has = |option: &[u8]| options.contains(&option);
                     self.prompt = Some(Prompt {
-                        line: screen.scrolled_off() as isize + screen.cursor_position().0 as isize,
+                        line: line_of_cursor(screen),
                         redraw: match () {
                             () if has(b"redraw=0") => Redraw::None,
                             () if has(b"redraw=last") => Redraw::Last,
                             () => Redraw::All,
                         },
+                        unwrapped: false,
                         owner: None,
                     });
                 }
@@ -975,7 +995,11 @@ impl Pane {
         let ends = sink.marks_commands;
         // One that something since gone drew says nothing about what is here.
         let mark = sink.prompt.filter(|p| {
-            p.owner == Some(self.master.process_group_leader()) && (ends || self.child_in_front())
+            p.owner == Some(self.master.process_group_leader())
+                && match p.unwrapped {
+                    true => self.at_prompt(),
+                    false => ends || self.child_in_front(),
+                }
         });
         match mark {
             Some(p) if p.redraw == Redraw::All => return Some(p.line),
@@ -1458,6 +1482,13 @@ mod tests {
         // The next line of a command being typed is not a new prompt.
         let second = A.replace("A", "A;k=s");
         assert_eq!(prompt_at_10(&second, "", false, false), line);
+        // elvish marks nothing, but wraps nothing either while it reads a line,
+        // so its rows do not say that they are one drawing.
+        let (off, on) = ("\\033[?7l", "\\033[?7h");
+        assert_eq!(prompt_at_10(off, "", false, false), whole);
+        assert_eq!(prompt_at_10(off, on, false, false), line);
+        assert_eq!(prompt_at_10(off, "", false, true), none);
+        assert_eq!(prompt_at_10(&format!("{A}{off}"), on, false, false), whole);
         // Once the command runs, its prompt is text like any other.
         let ran = "\\r\\n\\033]133;C\\007";
         assert_eq!(prompt_at_10(A, ran, false, false), none);

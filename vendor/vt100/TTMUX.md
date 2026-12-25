@@ -35,7 +35,7 @@ can fix what its panes run into. Changes from upstream:
 - `Screen::cursor_position` is the last column, not the one after it, while
   the cursor waits to wrap.
 - `CSI ? 7 l` (DECAWM) keeps text on its row, and `Screen::autowrap` reports
-  it.
+  it. `Callbacks::unhandled_csi` is told of it too, for where it happened.
 - A window title or icon name may contain `;`.
 - `Callbacks::unhandled_dcs` hands over DCS strings, for XTGETTCAP.
 - `CSI s` and `CSI u` save and restore the cursor, like `ESC 7` and `ESC 8`.

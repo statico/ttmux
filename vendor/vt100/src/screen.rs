@@ -1428,7 +1428,10 @@ impl Screen {
             match param {
                 [1] => self.set_mode(MODE_APPLICATION_CURSOR),
                 [6] => self.grid_mut().set_origin_mode(true),
-                [7] => self.clear_mode(MODE_NO_AUTOWRAP),
+                [7] => {
+                    self.clear_mode(MODE_NO_AUTOWRAP);
+                    unhandled(self);
+                }
                 [9] => self.set_mouse_mode(MouseProtocolMode::Press),
                 [25] => self.clear_mode(MODE_HIDE_CURSOR),
                 [47] => self.enter_alternate_grid(),
@@ -1466,7 +1469,10 @@ impl Screen {
             match param {
                 [1] => self.clear_mode(MODE_APPLICATION_CURSOR),
                 [6] => self.grid_mut().set_origin_mode(false),
-                [7] => self.set_mode(MODE_NO_AUTOWRAP),
+                [7] => {
+                    self.set_mode(MODE_NO_AUTOWRAP);
+                    unhandled(self);
+                }
                 [9] => self.clear_mouse_mode(MouseProtocolMode::Press),
                 [25] => self.set_mode(MODE_HIDE_CURSOR),
                 [47] => {
