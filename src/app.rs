@@ -683,13 +683,21 @@ impl App {
             if let Some(slot) = self.slots.get_mut(&id) {
                 let (cols, rows) = (r.w.max(1), r.h.max(1));
                 if slot.pane.cols != cols || slot.pane.rows != rows {
-                    slot.pane.resize(cols, rows);
+                    let copy = self.copy.as_mut().filter(|c| c.pane == id);
+                    let mut points = vec![];
+                    if let Some(c) = &copy {
+                        points.push(c.cursor);
+                        points.extend(c.anchor);
+                    }
+                    slot.pane.resize(cols, rows, &mut points);
                     // Reflow moves every line, so the cells the standing
                     // images were captured at no longer mean anything.
                     slot.images.clear();
-                    // Past the new edge it would not be drawn, nor find a word.
-                    if let Some(c) = self.copy.as_mut().filter(|c| c.pane == id) {
-                        c.cursor.1 = c.cursor.1.min(cols - 1);
+                    if let Some(c) = copy {
+                        let base = slot.pane.scrolled_off() as isize;
+                        let line = slot.pane.show_line(points[0].0 - base);
+                        c.cursor = (base + line, points[0].1);
+                        c.anchor = points.get(1).copied();
                     }
                 }
             }
@@ -1442,7 +1450,7 @@ impl App {
                 if let Some(s) = self.slots.get_mut(&id) {
                     if s.pane.remote.is_none() {
                         self.pinned.insert(id);
-                        s.pane.resize(cols, rows);
+                        s.pane.resize(cols, rows, &mut []);
                         s.images.clear();
                     }
                 }
@@ -2590,14 +2598,7 @@ impl App {
         }
         // Moving past the top or bottom of the view scrolls it; vt100 clamps
         // at the ends of history, and the cursor stops with it.
-        let top = -(s.pane.scroll as isize);
-        if line < top {
-            s.pane.scroll_by(line - top);
-        } else if line > top + rows as isize - 1 {
-            s.pane.scroll_by(line - (top + rows as isize - 1));
-        }
-        let top = -(s.pane.scroll as isize);
-        c.cursor = (base + line.clamp(top, top + rows as isize - 1), col);
+        c.cursor = (base + s.pane.show_line(line), col);
     }
 
     /// Copy what is selected into the paste buffer and the outer clipboard,
@@ -6819,6 +6820,39 @@ mod tests {
         let body = shown.take(40 * 23);
         let cursors = body.filter(|c| c.modifier.contains(Modifier::REVERSED));
         assert_eq!(cursors.count(), 1, "the cursor is not drawn");
+    }
+
+    #[test]
+    fn a_selection_stays_on_its_text_when_the_pane_changes_width() {
+        let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        let mut a = app_running(
+            "for i in 1 2 3 4 5 6 7 8 9; do printf 'row%d-%050d\\n' $i 0; done; \
+             echo here is the selected text; sleep 60",
+        );
+        a.cfg.general.copy_mode = true;
+        let id = a.focus();
+        assert!(pump_until(&mut a, |a| a.slots[&id]
+            .pane
+            .screen()
+            .contents()
+            .contains("selected text")));
+        a.dispatch(Action::CopyMode).unwrap();
+        // From the start of `selected` to the end of `text`.
+        for c in "kwwwvee".chars() {
+            a.on_key(key(c)).unwrap();
+        }
+        // Narrower, where the text is far below what was the top of the view;
+        // back; and through a width where the line wraps.
+        for (w, h) in [(24, 12), (80, 24), (18, 12), (60, 24)] {
+            a.area = Rect::new(0, 0, w, h);
+            a.relayout();
+            let line = a.copy.as_ref().unwrap().cursor.0;
+            let p = &a.slots[&id].pane;
+            let row = line - p.scrolled_off() as isize + p.scroll as isize;
+            assert!((0..p.rows as isize).contains(&row), "{w}: out of view");
+        }
+        a.on_key(key('y')).unwrap();
+        assert_eq!(a.paste_buffer, "selected text");
     }
 
     #[test]

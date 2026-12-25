@@ -105,11 +105,32 @@ impl Screen {
         }
     }
 
-    /// Resizes the terminal.
+    /// Resizes the terminal. See [`resize`](Self::resize).
     pub fn set_size(&mut self, rows: u16, cols: u16) {
-        self.grid.set_size(crate::grid::Size { rows, cols });
-        self.alternate_grid
-            .set_size(crate::grid::Size { rows, cols });
+        self.resize(rows, cols, None, &mut []);
+    }
+
+    /// Resizes the terminal. A new width wraps the long lines of the primary
+    /// screen and its scrollback again. The alternate screen is cut, because
+    /// what runs there draws it all again.
+    ///
+    /// Lines are counted as [`scrolled_off`](Self::scrolled_off) counts them.
+    /// The rows from `prompt` to the cursor are cut too: a shell that draws
+    /// its prompt again goes up as many rows as it drew. Each (line, column)
+    /// in `points` moves with the text it is on.
+    pub fn resize(
+        &mut self,
+        rows: u16,
+        cols: u16,
+        prompt: Option<isize>,
+        points: &mut [(isize, u16)],
+    ) {
+        self.grid.set_height(rows);
+        self.grid.rewrap(cols, prompt, points);
+        self.grid.clamp_to_size();
+        self.alternate_grid.set_height(rows);
+        self.alternate_grid.cut(cols);
+        self.alternate_grid.clamp_to_size();
         // A narrower screen keeps the stops for when it is wide again.
         let known = self.tab_stops.len();
         self.tab_stops

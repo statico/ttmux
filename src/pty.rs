@@ -622,14 +622,34 @@ impl Pane {
         })
     }
 
-    /// Resize both the emulator and the child's pty.
-    pub fn resize(&mut self, cols: u16, rows: u16) {
+    /// Resize both the emulator and the child's pty. A new width wraps long
+    /// lines again. Each (line, column) in `points`, counted as `scrolled_off`
+    /// counts, moves with its text, and so does a view that is not live.
+    pub fn resize(&mut self, cols: u16, rows: u16, points: &mut [(isize, u16)]) {
         if (cols, rows) == (self.cols, self.rows) || cols == 0 || rows == 0 {
             return;
         }
         self.cols = cols;
         self.rows = rows;
-        self.parser.screen_mut().set_size(rows, cols);
+        let was = self.scrolled_off() as isize;
+        let screen = self.parser.screen_mut();
+        let mut moving = points.to_vec();
+        moving.push((was - self.scroll as isize, 0));
+        screen.resize(rows, cols, None, &mut moving);
+        let now = screen.scrolled_off() as isize;
+        if screen.alternate_screen() {
+            // These are on a screen that is cut, not wrapped again.
+            for point in points {
+                *point = (point.0 + now - was, point.1.min(cols - 1));
+            }
+        } else {
+            let (top, _) = moving.pop().unwrap_or_default();
+            points.copy_from_slice(&moving);
+            if self.scroll > 0 || self.frozen {
+                self.scroll = (now - top).max(0) as usize;
+            }
+        }
+        self.seen_scrolled_off = now as usize;
         self.follow_text();
         let _ = self.master.resize(PtySize {
             rows,
@@ -896,6 +916,16 @@ impl Pane {
         self.parser.screen_mut().set_scrollback(self.scroll);
         // vt100 clamps to the real history length; mirror what it settled on.
         self.scroll = self.parser.screen().scrollback();
+    }
+
+    /// Scroll as little as brings `line` into view, line 0 being the top of
+    /// the live screen and history negative. Returns the nearest line in view.
+    pub fn show_line(&mut self, line: isize) -> isize {
+        let last = self.rows as isize - 1;
+        let top = -(self.scroll as isize);
+        self.scroll_by(line - line.clamp(top, top + last));
+        let top = -(self.scroll as isize);
+        line.clamp(top, top + last)
     }
 
     pub fn scroll_to_bottom(&mut self) {
@@ -1245,9 +1275,37 @@ mod tests {
     fn resize_changes_the_emulator_size() {
         let mut p = pane("printf hi; sleep 1", 40, 10);
         assert!(pump_until(&mut p, |p| p.screen().contents().contains("hi")));
-        p.resize(60, 20);
+        p.resize(60, 20, &mut []);
         assert_eq!(p.screen().size(), (20, 60));
         assert_eq!((p.cols, p.rows), (60, 20));
+    }
+
+    #[test]
+    fn a_view_scrolled_back_keeps_its_text_through_a_new_width() {
+        // Every line takes two rows at 20 columns, and one at 40.
+        let mut p = pane(
+            "i=101; while [ $i -le 160 ]; do echo line$i-abcdefghijklmnopqrstu; i=$((i+1)); done; sleep 60",
+            40,
+            10,
+        );
+        assert!(pump_until(&mut p, |p| p
+            .screen()
+            .contents()
+            .contains("line160")));
+        p.scroll_by(-20);
+        let top = |p: &Pane| p.screen().rows(0, 11).next().unwrap();
+        let was = top(&p);
+        for cols in [20, 30, 20, 40] {
+            p.resize(cols, 10, &mut []);
+            // What scrolls off next must not pull the view along either.
+            p.pump();
+            assert_eq!(top(&p)[..7], was[..7], "{cols} columns");
+        }
+        assert_eq!(p.scroll, 20);
+        // A live view stays live.
+        p.scroll_to_bottom();
+        p.resize(20, 10, &mut []);
+        assert_eq!(p.scroll, 0);
     }
 
     #[test]

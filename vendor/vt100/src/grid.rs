@@ -70,11 +70,11 @@ impl Grid {
         self.size
     }
 
-    pub fn set_size(&mut self, size: Size) {
+    pub fn set_height(&mut self, rows: u16) {
         // A shorter screen loses the rows below the cursor first. If that is
         // not enough, the rest scroll off the top, so that the newest text
         // and the cursor stay on screen and the oldest goes to scrollback.
-        let over = (self.pos.row + 1).saturating_sub(size.rows);
+        let over = (self.pos.row + 1).saturating_sub(rows);
         if over > 0 {
             let region = (self.scroll_top, self.scroll_bottom);
             (self.scroll_top, self.scroll_bottom) = (0, self.size.rows - 1);
@@ -83,29 +83,188 @@ impl Grid {
             self.pos.row -= over;
             self.saved_pos.row = self.saved_pos.row.saturating_sub(over);
         }
-
-        if size.cols != self.size.cols {
-            for row in &mut self.rows {
-                row.resize(size.cols, crate::Cell::new());
-            }
-            // Only here: past the last column the cursor waits to wrap, and
-            // a new height is no reason to forget that.
-            self.pos.col = self.pos.col.min(size.cols - 1);
-            self.saved_pos.col = self.saved_pos.col.min(size.cols - 1);
-        }
-
         if self.scroll_bottom == self.size.rows - 1 {
-            self.scroll_bottom = size.rows - 1;
+            self.scroll_bottom = rows - 1;
         }
-
-        self.size = size;
+        self.size.rows = rows;
         self.rows.resize(
-            usize::from(size.rows),
+            usize::from(rows),
             self.new_row(crate::attrs::Attrs::default()),
         );
+    }
 
-        if self.scroll_bottom >= size.rows {
-            self.scroll_bottom = size.rows - 1;
+    /// Give the rows a new width, and cut what does not fit.
+    pub fn cut(&mut self, cols: u16) {
+        if cols == self.size.cols {
+            return;
+        }
+        for row in &mut self.rows {
+            row.resize(cols, crate::Cell::new());
+        }
+        // Not for a new height: past the last column the cursor waits to
+        // wrap, and that is no reason to forget it.
+        self.pos.col = self.pos.col.min(cols - 1);
+        self.saved_pos.col = self.saved_pos.col.min(cols - 1);
+        self.size.cols = cols;
+    }
+
+    /// Give the rows and the scrollback a new width, and wrap the long lines
+    /// again. See [`crate::Screen::resize`].
+    pub fn rewrap(
+        &mut self,
+        cols: u16,
+        prompt: Option<isize>,
+        points: &mut [(isize, u16)],
+    ) {
+        if cols == self.size.cols {
+            return;
+        }
+        // From here rows are counted from the oldest in the scrollback. It
+        // stays the oldest, so its place in the text does not change.
+        let screen = self.scrollback.len();
+        let oldest = self.scrolled_off - screen;
+        let count = |line: isize| {
+            line.checked_sub_unsigned(oldest)
+                .and_then(|line| usize::try_from(line).ok())
+        };
+        let cursor = screen + usize::from(self.pos.row);
+        let prompt = prompt
+            .and_then(count)
+            .filter(|row| *row <= cursor)
+            .unwrap_or(usize::MAX);
+
+        let mut old: Vec<_> = std::mem::take(&mut self.scrollback).into();
+        old.append(&mut self.rows);
+        let all = old.len();
+        while old.len() > cursor + 1 && old.last().unwrap().is_blank() {
+            old.pop();
+        }
+        let used = old.len();
+
+        let mut new: Vec<crate::row::Row> = Vec::with_capacity(used);
+        // For each new row, how far into its line it starts.
+        let mut starts: Vec<usize> = Vec::with_capacity(used);
+        // For each old row, the first new row of its line, and how far into
+        // that line it started.
+        let mut places: Vec<(usize, usize)> = Vec::with_capacity(used);
+        let mut line = vec![];
+        let mut joined = false;
+        for (i, mut row) in old.into_iter().enumerate() {
+            places.push((new.len(), line.len()));
+            let more = row.wrapped() && i + 1 != prompt && i + 1 != used;
+            if i >= prompt || (!joined && !more && row.fits(cols)) {
+                if i >= prompt {
+                    row.resize(cols, crate::Cell::new());
+                }
+                new.push(row);
+                starts.push(0);
+                continue;
+            }
+            row.join_to(&mut line, more);
+            joined = more;
+            if more {
+                continue;
+            }
+            if cols == 1 {
+                // A wide character does not fit here at all.
+                line.retain(|cell| {
+                    !cell.is_wide() && !cell.is_wide_continuation()
+                });
+            }
+            let mut start = 0;
+            loop {
+                let mut end = line.len().min(start + usize::from(cols));
+                if line.get(end).is_some_and(|c| c.is_wide_continuation()) {
+                    end -= 1;
+                }
+                let more = end < line.len();
+                new.push(crate::row::Row::part(
+                    &line[start..end],
+                    cols,
+                    more,
+                ));
+                starts.push(start);
+                start = end;
+                if !more {
+                    break;
+                }
+            }
+            line.clear();
+        }
+
+        let place = |row: usize, col: u16| {
+            let Some(&(mut at, offset)) = places.get(row) else {
+                return (new.len() + row - used, col.min(cols - 1));
+            };
+            let offset = offset + usize::from(col);
+            while starts
+                .get(at + 1)
+                .is_some_and(|start| (1..=offset).contains(start))
+            {
+                at += 1;
+            }
+            let col = offset - starts[at];
+            // Past the last column only to wait there to wrap.
+            if col > usize::from(cols)
+                || (col == usize::from(cols) && !new[at].is_full(cols))
+            {
+                return (at, cols - 1);
+            }
+            // we just checked that it is no more than cols
+            (at, col.try_into().unwrap())
+        };
+        for point in points {
+            if let Some(row) = count(point.0) {
+                let (row, col) = place(row, point.1);
+                // we hold this many rows in memory
+                point.0 = isize::try_from(oldest + row).unwrap();
+                point.1 = col.min(cols - 1);
+            }
+        }
+        let height = usize::from(self.size.rows);
+        let (cursor, col) = place(cursor, self.pos.col);
+        let saved = place(
+            screen + usize::from(self.saved_pos.row),
+            self.saved_pos.col,
+        );
+        // The last rows are the screen. One that had blank rows left at the
+        // bottom takes from those, and gives them back, before it scrolls.
+        let mut top = new.len().saturating_sub(height);
+        if used < all {
+            top = top.max(place(screen, 0).0);
+        }
+        top = top.min(cursor);
+
+        self.size.cols = cols;
+        self.rows = new.split_off(top);
+        for row in &mut self.rows {
+            if !row.has_width(cols) {
+                row.resize(cols, crate::Cell::new());
+            }
+        }
+        self.rows
+            .resize(height, self.new_row(crate::attrs::Attrs::default()));
+        // these are rows of the screen, so there are no more than height
+        self.pos.row = (cursor - top).try_into().unwrap();
+        self.pos.col = col;
+        self.saved_pos.row = saved
+            .0
+            .saturating_sub(top)
+            .min(height - 1)
+            .try_into()
+            .unwrap();
+        self.saved_pos.col = saved.1;
+        self.scrolled_off = oldest + top;
+        self.scrollback = new.into();
+        let extra = self.scrollback.len().saturating_sub(self.scrollback_len);
+        self.scrollback.drain(..extra);
+        self.set_scrollback(self.scrollback_offset);
+    }
+
+    /// Bring the scroll region and the cursors back into the screen.
+    pub fn clamp_to_size(&mut self) {
+        if self.scroll_bottom >= self.size.rows {
+            self.scroll_bottom = self.size.rows - 1;
         }
         if self.scroll_bottom < self.scroll_top {
             self.scroll_top = 0;

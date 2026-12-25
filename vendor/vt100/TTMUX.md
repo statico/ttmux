@@ -56,3 +56,7 @@ can fix what its panes run into. Changes from upstream:
 - `CSI @` in the middle of a wide character erases it. Its halves came apart.
 - `Screen::state_formatted` draws a row that wrapped for a wide character so
   that it wraps again, and `Screen::history` joins the rows of a wrapped line.
+- A new width wraps the long lines of the primary screen and the scrollback
+  again, where it used to cut them. The alternate screen is still cut.
+  `Screen::resize` also leaves out a prompt that the shell will draw again, and
+  moves positions with the text they are on.

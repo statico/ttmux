@@ -189,6 +189,9 @@
 - Inserting text in the middle of a wide character no longer leaves half of it.
 - Long lines that wrapped stay one line after `ttmux upgrade`, so copying one
   from the history adds no newlines.
+- Long lines wrap again when a pane changes width, in the history too, as in
+  tmux and Ghostty. Before, a narrower pane cut them for good. A view that is
+  scrolled back and a copy-mode selection stay on their text.
 
 ## 1.4.1 — 2026-12-23
 

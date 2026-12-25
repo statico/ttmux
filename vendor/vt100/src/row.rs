@@ -80,6 +80,53 @@ impl Row {
         self.wrapped = false;
     }
 
+    /// A row of `cols` columns that starts with `cells`.
+    pub fn part(cells: &[crate::Cell], cols: u16, wrapped: bool) -> Self {
+        let mut cells = cells.to_vec();
+        // Only a wide character that did not fit leaves the last column
+        // blank, so what is blank there for another reason is a space.
+        if let Some(cell) = cells.get_mut(usize::from(cols) - 1) {
+            if wrapped && !holds_text(cell) {
+                cell.set(' ', *cell.attrs());
+            }
+        }
+        cells.resize(usize::from(cols), crate::Cell::new());
+        Self { cells, wrapped }
+    }
+
+    /// Add the text of this row to `line`, to wrap it again. `more` is when
+    /// the line goes on in the next row; else the blank end is left out.
+    pub fn join_to(self, line: &mut Vec<crate::Cell>, more: bool) {
+        let start = line.len();
+        line.extend(self.cells);
+        while line.len() > start && !holds_text(line.last().unwrap()) {
+            line.pop();
+            // One column was left, too narrow for a wide character.
+            if more {
+                break;
+            }
+        }
+    }
+
+    /// Whether all the text is in the first `cols` columns.
+    pub fn fits(&self, cols: u16) -> bool {
+        !self.cells().skip(usize::from(cols)).any(holds_text)
+    }
+
+    /// Whether there is text in the last of `cols` columns.
+    pub fn is_full(&self, cols: u16) -> bool {
+        self.get(cols - 1).is_some_and(holds_text)
+    }
+
+    pub fn is_blank(&self) -> bool {
+        let blank = crate::Cell::new();
+        self.cells().all(|cell| cell == &blank)
+    }
+
+    pub fn has_width(&self, cols: u16) -> bool {
+        self.cols() == cols
+    }
+
     pub fn wrap(&mut self, wrap: bool) {
         self.wrapped = wrap;
     }
@@ -91,10 +138,7 @@ impl Row {
     /// Whether drawing this row leaves the cursor past its last column. Not
     /// so when it wrapped with that column blank, for a wide character.
     pub fn wraps_when_drawn(&self) -> bool {
-        self.wrapped
-            && self.cells.last().is_some_and(|cell| {
-                cell.has_contents() || cell.is_wide_continuation()
-            })
+        self.wrapped && self.is_full(self.cols())
     }
 
     pub fn clear_wide(&mut self, col: u16) {
@@ -485,4 +529,9 @@ impl Row {
 
         (prev_pos, prev_attrs)
     }
+}
+
+/// Whether `cell` is a character or the second half of one.
+fn holds_text(cell: &crate::Cell) -> bool {
+    cell.has_contents() || cell.is_wide_continuation()
 }

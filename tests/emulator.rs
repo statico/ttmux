@@ -425,3 +425,179 @@ fn a_random_screen_drawn_again_is_the_same() {
         }
     }
 }
+
+/// Everything in `p`, history first, one string for each unwrapped line.
+fn lines(p: &Parser) -> Vec<String> {
+    let mut s = p.screen().clone();
+    s.set_scrollback(usize::MAX);
+    let mut text = String::new();
+    for back in (0..=s.scrollback()).rev() {
+        s.set_scrollback(back);
+        let rows = if back > 0 { 1 } else { s.size().0 };
+        for row in 0..rows {
+            text += &s.rows(0, s.size().1).nth(row.into()).unwrap();
+            text += if s.row_wrapped(row) { "" } else { "\n" };
+        }
+    }
+    text.trim_matches('\n').lines().map(Into::into).collect()
+}
+
+#[test]
+fn a_new_width_rewraps_long_lines_in_the_history_and_on_the_screen() {
+    let long = "The quick brown fox jumps over the lazy dog";
+    let text = [long, "1", "2", "3", long, "$ "];
+    let mut p = screen(&text.join("\r\n"));
+    for cols in [12, 7, 43, 60, 1, 20] {
+        p.screen_mut().set_size(5, cols);
+        if cols > 2 {
+            assert_eq!(lines(&p), text, "{cols} columns");
+            assert_eq!(p.screen().cursor_position(), (4, 2), "{cols} columns");
+        }
+    }
+    let rows: Vec<String> = p.screen().rows(0, 20).collect();
+    let end = ["The quick brown fox ", "jumps over the lazy ", "dog", "$ "];
+    assert_eq!(rows[1..], end);
+}
+
+#[test]
+fn a_narrower_screen_uses_its_blank_rows_before_it_scrolls() {
+    let mut p = screen("abcdefghijklmnopqrst\r\n$ ");
+    p.screen_mut().set_size(5, 8);
+    assert_eq!(p.screen().contents(), "abcdefghijklmnopqrst\n$ ");
+    assert_eq!(p.screen().cursor_position(), (3, 2));
+    assert_eq!(p.screen().scrolled_off(), 0);
+    // And a cleared screen does not get its history back.
+    let mut p = screen("1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[H\x1b[Jabcdefghijklmnopqrst\r\n$ ");
+    for cols in [8, 20] {
+        p.screen_mut().set_size(5, cols);
+        assert_eq!(p.screen().contents(), "abcdefghijklmnopqrst\n$ ");
+        assert_eq!(p.screen().history(), ["1"]);
+    }
+}
+
+#[test]
+fn a_rewrap_moves_wide_characters_whole() {
+    let text = "a一二三四五六七八九十";
+    let mut p = screen(text);
+    for cols in [6, 7, 2, 3, 20, 1] {
+        p.screen_mut().set_size(12, cols);
+        for (row, col) in (0..12).flat_map(|r| (0..cols).map(move |c| (r, c))) {
+            if p.screen().cell(row, col).unwrap().is_wide() {
+                let next = p.screen().cell(row, col + 1).unwrap();
+                assert!(next.is_wide_continuation(), "{cols} columns");
+            }
+        }
+        // One column has no room for them at all.
+        let text = if cols == 1 { "a" } else { text };
+        assert_eq!(p.screen().contents(), text, "{cols} columns");
+    }
+}
+
+#[test]
+fn the_cursor_keeps_its_place_in_a_rewrapped_line() {
+    // Typing goes on where it was: after the text, in it, at the margin.
+    for (text, typed) in [
+        ("abcdefghijklmnop", "abcdefghijklmnop!"),
+        ("abcdefghijklmnop\x1b[1;11H", "abcdefghij!lmnop"),
+        ("abcdefghijklmnopqrst", "abcdefghijklmnopqrst!"),
+        ("abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz!"),
+    ] {
+        for cols in [4, 5, 8, 10, 16, 26, 40] {
+            let mut p = screen(text);
+            p.screen_mut().set_size(9, cols);
+            p.process(b"!");
+            assert_eq!(p.screen().contents(), typed, "{cols} columns");
+        }
+    }
+    // Where there is no text, it stays on its row and on the screen.
+    let mut p = screen("a\r\n\x1b[18Cb\x1b[1;15H");
+    p.screen_mut().set_size(5, 10);
+    assert_eq!(p.screen().cursor_position(), (0, 9));
+}
+
+#[test]
+fn a_rewrap_keeps_the_blanks_in_a_line() {
+    // The margin comes in the blanks, which are cells with no text.
+    let mut p = screen("\x1b[10Ca");
+    for cols in [4, 5, 11, 20] {
+        p.screen_mut().set_size(5, cols);
+        assert_eq!(p.screen().contents(), "          a", "{cols} columns");
+    }
+}
+
+#[test]
+fn a_saved_cursor_below_the_text_stays_on_a_narrower_screen() {
+    let mut p = screen("\x1b[4;20H\x1b7\x1b[H");
+    p.screen_mut().set_size(5, 10);
+    p.process(b"\x1b8\x1b[2@");
+    assert_eq!(p.screen().cursor_position(), (3, 9));
+}
+
+#[test]
+fn a_new_width_cuts_the_alternate_screen() {
+    // A full-screen program draws it all again.
+    let mut p = screen("abcdefghijklmnop\r\n\x1b[?1049habcdefghijklmnop");
+    p.screen_mut().set_size(5, 10);
+    assert_eq!(p.screen().contents(), "abcdefghij");
+    p.process(b"\x1b[?1049l");
+    assert_eq!(p.screen().contents(), "abcdefghijklmnop");
+}
+
+#[test]
+fn a_prompt_that_the_shell_draws_again_is_cut() {
+    // The shell goes up as many rows as it drew, whatever they hold now.
+    let mut p = screen("abcdefghijklmnop\r\n------------------\r\n$ abc       12:00");
+    p.screen_mut().resize(5, 10, Some(1), &mut []);
+    let rows: Vec<String> = p.screen().rows(0, 10).collect();
+    assert_eq!(
+        rows,
+        ["abcdefghij", "klmnop", "----------", "$ abc     ", ""]
+    );
+    assert_eq!(p.screen().cursor_position(), (3, 9));
+}
+
+#[test]
+fn a_position_in_the_text_follows_it_through_a_rewrap() {
+    let mut p = screen("abcdefghijklmnop\r\n1\r\n2\r\n3\r\n4\r\nABCDEFGHIJKLMNOP");
+    assert_eq!(p.screen().scrolled_off(), 1);
+    let mut at = [(0, 12), (2, 0), (5, 5)];
+    p.screen_mut().resize(5, 10, None, &mut at);
+    assert_eq!(at, [(1, 2), (3, 0), (6, 5)]);
+    assert_eq!(p.screen().scrolled_off(), 3);
+    p.screen_mut().resize(5, 20, None, &mut at);
+    assert_eq!(at, [(0, 12), (2, 0), (5, 5)]);
+    assert_eq!(p.screen().scrolled_off(), 1);
+}
+
+#[test]
+fn random_text_survives_random_widths() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut pick = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) % n
+    };
+    for _ in 0..5_000 {
+        let text: String = (0..pick(60))
+            .map(|_| ["a", "bcd", "界", "x界", "\u{26a0}\u{fe0f}", " ", "\r\n"][pick(7) as usize])
+            .collect();
+        let mut p = Parser::new(4, 6, 1000);
+        p.process(text.as_bytes());
+        let was = lines(&p);
+        for _ in 0..4 {
+            let cols = 2 + pick(12) as u16;
+            p.screen_mut().set_size(4, cols);
+            assert_eq!(lines(&p), was, "{cols} columns: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn a_rewrap_keeps_to_the_length_of_the_history() {
+    let mut p = Parser::new(2, 20, 4);
+    p.process("abcdefghijklmnopqrst\r\n".repeat(9).as_bytes());
+    p.screen_mut().set_size(2, 5);
+    p.screen_mut().set_scrollback(usize::MAX);
+    assert_eq!(p.screen().scrollback(), 4);
+}

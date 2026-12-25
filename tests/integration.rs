@@ -122,7 +122,7 @@ fn panes_resize_to_their_tiles() {
     for (id, outer) in layout.geometry() {
         let inner = outer.shrink(1);
         let p = panes.iter_mut().find(|p| p.id == id).unwrap();
-        p.resize(inner.w, inner.h);
+        p.resize(inner.w, inner.h, &mut []);
         assert_eq!(p.screen().size(), (inner.h, inner.w));
     }
 
