@@ -302,6 +302,9 @@ fn a_client_on_a_slow_link_does_not_keep_the_server_alive() {
     let mut c = s.attach(200, 50);
     c.wait_for_column(199);
     c.type_line(&format!("n=100000; {CHURN}"));
+    // Past the echo of that line. It is many small frames, and a socket full
+    // of those takes a client this slow longer than the deadline.
+    while !matches!(c.recv(), Some(ServerMsg::Draw(cells)) if cells.len() > 1000) {}
     // Long enough for its queue to fill.
     std::thread::sleep(Duration::from_secs(6));
 
