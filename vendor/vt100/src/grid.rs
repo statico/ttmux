@@ -538,25 +538,18 @@ impl Grid {
     pub fn insert_cells(&mut self, count: u16, attrs: crate::attrs::Attrs) {
         let size = self.size;
         let pos = self.pos;
-        let wide = pos.col < size.cols
-            && self
-                .drawing_cell(pos)
-                // we assume self.pos.row is always valid, and we know we are
-                // not off the end of a row because we just checked pos.col <
-                // size.cols
-                .unwrap()
-                .is_wide_continuation();
         let mut blank = crate::Cell::new();
         blank.clear(attrs.blank());
         let row = self.current_row_mut();
+        // The two halves of a wide character must not come apart.
+        if row
+            .get(pos.col)
+            .is_some_and(crate::Cell::is_wide_continuation)
+        {
+            row.erase(pos.col, attrs.blank());
+        }
         for _ in 0..count.min(size.cols - pos.col) {
-            if wide {
-                row.get_mut(pos.col).unwrap().set_wide_continuation(false);
-            }
             row.insert(pos.col, blank.clone());
-            if wide {
-                row.get_mut(pos.col).unwrap().set_wide_continuation(true);
-            }
         }
         row.truncate(size.cols);
     }

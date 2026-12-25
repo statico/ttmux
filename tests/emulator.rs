@@ -355,3 +355,12 @@ fn an_emoji_that_grows_wide_at_the_margin_goes_to_the_next_row() {
         assert_eq!(s.cursor_position().0, 0, "{emoji}");
     }
 }
+
+#[test]
+fn inserting_in_the_middle_of_a_wide_character_erases_it() {
+    let p = screen("a界b\x1b[1;3H\x1b[2@");
+    let s = p.screen();
+    assert!(!s.cell(0, 1).unwrap().is_wide());
+    assert!((0..20).all(|c| !s.cell(0, c).unwrap().is_wide_continuation()));
+    assert_eq!(s.contents(), "a    b");
+}
