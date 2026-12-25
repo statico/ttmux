@@ -50,6 +50,8 @@
   the active one. Before, all of them disappeared.
 - A selection that starts on the right half of a wide character copies that
   character.
+- The rename-tab prompt names the tab it was opened for, even if another tab is
+  in view when you press Enter.
 
 ## 1.4.1 — 2026-12-23
 

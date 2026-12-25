@@ -342,7 +342,8 @@ enum TabDrop {
 /// What a rename prompt is about to name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rename {
-    Tab,
+    /// The tab holding this pane: its number can change under the prompt.
+    Tab(PaneId),
     Pane(PaneId),
     /// Not a rename: the number of the tab to move this pane into. It shares
     /// the prompt because the prompt is just "ask for one line".
@@ -2242,7 +2243,7 @@ impl App {
                 self.overlay = Overlay::Prompt {
                     label: "Rename tab".into(),
                     input: LineEdit::new(self.tabs[self.tab].name.clone()),
-                    target: Rename::Tab,
+                    target: Rename::Tab(self.focus()),
                 }
             }
             MoveTab(d) => {
@@ -2819,13 +2820,16 @@ impl App {
                     return Ok(());
                 }
                 match target {
-                    Rename::Tab => {
-                        let t = self.tab_mut();
-                        t.name = name;
-                        // Sticky: an escape sequence from a program must not
-                        // take a name back off the user.
-                        t.renamed = true;
-                    }
+                    Rename::Tab(id) => match self.tab_of(id) {
+                        Ok(tab) => {
+                            let t = &mut self.tabs[tab];
+                            t.name = name;
+                            // Sticky: an escape sequence from a program must
+                            // not take a name back off the user.
+                            t.renamed = true;
+                        }
+                        Err(e) => self.note(format!("{e:#}")),
+                    },
                     Rename::Pane(id) => {
                         if let Some(s) = self.slots.get_mut(&id) {
                             s.pane.title_override = Some(name);
@@ -4482,6 +4486,20 @@ mod tests {
         // A different cell is a different placement, not a replacement.
         merge_images(&mut standing, vec![img(3, 5, 99)]);
         assert_eq!(standing.len(), 2);
+    }
+
+    #[test]
+    fn a_tab_that_closes_under_its_rename_prompt_does_not_name_another() {
+        let mut a = app();
+        a.dispatch(Action::NewTab).unwrap();
+        let dies = a.focus();
+        a.dispatch(Action::RenameTab).unwrap();
+        a.close_pane(dies);
+        a.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))
+            .unwrap();
+        a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        assert!(!a.tabs[0].renamed, "named {:?}", a.tabs[0].name);
     }
 
     #[test]
