@@ -193,6 +193,8 @@ pub enum LinkEvent {
 pub struct Link {
     pub host: String,
     pub events: Receiver<LinkEvent>,
+    /// The name each remote pane's tab had in the last tree.
+    pub labels: HashMap<PaneId, String>,
     stop: Arc<AtomicBool>,
     ssh: Arc<Mutex<Option<Process>>>,
 }
@@ -231,6 +233,7 @@ impl Link {
         let link = Link {
             host: host.to_string(),
             events,
+            labels: HashMap::new(),
             stop: stop.clone(),
             ssh: ssh.clone(),
         };

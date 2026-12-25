@@ -202,6 +202,28 @@ fn a_link_that_worked_keeps_trying_when_the_far_session_goes_away() {
 }
 
 #[test]
+fn a_name_given_here_to_a_remote_tab_outlasts_a_change_over_there() {
+    let path = std::env::var("PATH").unwrap();
+    let far = Session::start(path);
+    let bin = tempfile::tempdir().unwrap();
+    let near = Session::start(fake_ssh(bin.path(), &far.sock));
+
+    assert!(near.run(&["connect", "farhost"]).status.success());
+    near.wait_for(&["list-windows"], |w| w.lines().count() == 2);
+    assert!(near
+        .run(&["rename-window", "-t", "2", "build"])
+        .status
+        .success());
+    assert!(far.run(&["split-window"]).status.success());
+    let tabs = near.wait_for(&["list-windows"], |w| w.contains("(2 panes)"));
+    assert!(tabs.contains("2: build"), "{tabs}");
+
+    // A new name given over there still shows here.
+    assert!(far.run(&["rename-window", "deploy"]).status.success());
+    near.wait_for(&["list-windows"], |w| w.contains("2: deploy"));
+}
+
+#[test]
 fn an_upgrade_here_connects_again() {
     let path = std::env::var("PATH").unwrap();
     let far = Session::start(path);

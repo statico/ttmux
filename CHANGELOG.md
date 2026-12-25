@@ -56,6 +56,8 @@
   was open.
 - `ttmux connect` shows every pane of a remote tab, as long as any pane here has
   room. Before, panes that did not fit beside the focused one were lost.
+- A name that you give to a remote tab here stays when something changes on the
+  remote host.
 
 ## 1.4.1 — 2026-12-23
 

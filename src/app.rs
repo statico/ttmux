@@ -1300,7 +1300,14 @@ impl App {
         let slots = &self.slots;
         self.links[i].1.retain(|_, id| slots.contains_key(id));
         let map = self.links[i].1.clone();
+        let heard = std::mem::take(&mut self.links[i].0.labels);
         for (label, rids) in tabs {
+            // A tree comes for every change there, a resize included. Only a
+            // new name in it counts, or it would undo a name given here.
+            let old = rids.iter().any(|r| heard.get(r) == Some(&label));
+            for r in &rids {
+                self.links[i].0.labels.insert(*r, label.clone());
+            }
             let ids: Vec<PaneId> = rids.iter().filter_map(|r| map.get(r).copied()).collect();
             let Some(&first) = ids.first() else {
                 continue;
@@ -1328,8 +1335,8 @@ impl App {
                 }
             };
             let t = &mut self.tabs[ti];
-            t.renamed = !label.is_empty();
-            if t.renamed {
+            if !old && !label.is_empty() {
+                t.renamed = true;
                 t.name = label;
             }
             for id in ids {
