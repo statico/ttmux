@@ -110,6 +110,7 @@
   not "server did not say hello".
 - `capture-pane -S -N` gives N lines of history also when the bottom of the screen
   is blank.
+- `set-option` takes a number for an option that is text, such as the color `42`.
 
 ## 1.4.1 — 2026-12-23
 

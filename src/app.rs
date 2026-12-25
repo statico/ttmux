@@ -299,8 +299,9 @@ fn json_line(v: &serde_json::Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default() + "\n"
 }
 
-/// The TOML value a `set-option` argument means. A shell has only strings,
-/// so the type comes from what the word looks like.
+/// The TOML value a `set-option` argument means, for an option that is not
+/// text. A shell has only strings, so the type comes from what the word looks
+/// like.
 fn parse_scalar(word: &str) -> toml::Value {
     if let Ok(b) = word.parse::<bool>() {
         return toml::Value::Boolean(b);
@@ -1978,13 +1979,15 @@ impl App {
         // means known to this build: a config written by an older ttmux
         // lacks the options added since.
         let defaults = toml::Value::try_from(Config::default())?;
-        let known = path
-            .iter()
-            .try_fold(&defaults, |v, p| v.get(p))
-            .is_some_and(|t| binding.is_some() || t.get(last).is_some());
-        if !known {
-            bail!("no such option: {key}");
-        }
+        let section = path.iter().try_fold(&defaults, |v, p| v.get(p));
+        // Text stays text, though the word looks like a number: `42` is a
+        // colour too.
+        let value = match section.and_then(|t| t.get(last)) {
+            Some(toml::Value::String(_)) => value.into(),
+            None if binding.is_some() => value.into(),
+            Some(_) => parse_scalar(value),
+            None => bail!("no such option: {key}"),
+        };
         let mut cur = &mut doc;
         for part in path {
             // A hand-written config need not have every section in it.
@@ -2000,7 +2003,7 @@ impl App {
         let table = cur
             .as_table_mut()
             .ok_or_else(|| anyhow::anyhow!("no such option: {key}"))?;
-        table.insert(last.to_string(), parse_scalar(value));
+        table.insert(last.to_string(), value);
         let text = toml::to_string_pretty(&doc)?;
         // Parsed before it is written: a bad value must not leave a config
         // on disk that ttmux cannot start from.
@@ -5382,6 +5385,22 @@ mod tests {
         a.script_from(Cmd::KillWindow(None), Some(script)).unwrap();
         assert!(a.slots.contains_key(&watched), "killed the window in view");
         assert!(!a.slots.contains_key(&script));
+    }
+
+    #[test]
+    fn set_option_gives_a_text_option_text_whatever_the_word_looks_like() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app();
+        a.cfg_path = dir.path().join("ttmux.toml");
+        // A colour by its number in the palette, as tmux writes them.
+        a.set_option("appearance.border-focused", "42").unwrap();
+        assert_eq!(
+            a.show_options(Some("appearance.border-focused"), false)
+                .unwrap(),
+            "42"
+        );
+        a.set_option("general.scrollback", "42").unwrap();
+        assert_eq!(a.cfg.general.scrollback, 42);
     }
 
     #[test]
