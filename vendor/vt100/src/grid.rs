@@ -83,8 +83,12 @@ impl Grid {
 
         if size.cols != self.size.cols {
             for row in &mut self.rows {
-                row.wrap(false);
+                row.resize(size.cols, crate::Cell::new());
             }
+            // Only here: past the last column the cursor waits to wrap, and
+            // a new height is no reason to forget that.
+            self.pos.col = self.pos.col.min(size.cols - 1);
+            self.saved_pos.col = self.saved_pos.col.min(size.cols - 1);
         }
 
         if self.scroll_bottom == self.size.rows - 1 {
@@ -92,9 +96,6 @@ impl Grid {
         }
 
         self.size = size;
-        for row in &mut self.rows {
-            row.resize(size.cols, crate::Cell::new());
-        }
         self.rows.resize(usize::from(size.rows), self.new_row());
 
         if self.scroll_bottom >= size.rows {
@@ -106,13 +107,9 @@ impl Grid {
 
         self.row_clamp_top(false);
         self.row_clamp_bottom(false);
-        self.col_clamp();
 
         if self.saved_pos.row > self.size.rows - 1 {
             self.saved_pos.row = self.size.rows - 1;
-        }
-        if self.saved_pos.col > self.size.cols - 1 {
-            self.saved_pos.col = self.size.cols - 1;
         }
     }
 

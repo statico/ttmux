@@ -12,6 +12,8 @@ can fix what its panes run into. Changes from upstream:
   screen, so copy mode can hold a selection on its text.
 - A screen made shorter keeps the cursor's row and the text above it: what
   does not fit goes to scrollback, where the newest rows used to be cut off.
+- A resize that changes only the height leaves wrapped lines, and a line
+  waiting to wrap, as they were.
 - SGR: underline styles (`4:0`–`4:5`, `21`), underline colour (`58`/`59`),
   strikethrough, blink, hidden, and colon-form colours (`38:2::r:g:b`).
   An unknown `58;…` no longer leaks its arguments as other attributes.

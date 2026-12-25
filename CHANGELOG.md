@@ -95,6 +95,8 @@
 - An animated kitty image shows its first frame. Before, it showed nothing.
 - A program that asks for the cursor position at the end of a full line gets the
   last column, not the one after it.
+- A new pane height no longer breaks wrapped lines in two or overwrites the last
+  character of a full line.
 
 ## 1.4.1 — 2026-12-23
 

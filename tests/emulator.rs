@@ -83,6 +83,26 @@ fn a_shorter_screen_keeps_the_newest_lines_and_the_cursor() {
 }
 
 #[test]
+fn a_new_height_leaves_long_lines_as_they_were() {
+    // A line that filled its row and has not wrapped yet.
+    for rows in [3, 6] {
+        let mut p = Parser::new(4, 5, 10);
+        p.process(b"abcde\x1b7");
+        p.screen_mut().set_size(rows, 5);
+        p.process(b"f");
+        assert_eq!(p.screen().contents(), "abcdef", "{rows} rows");
+        // The saved cursor waits to wrap, too.
+        p.process(b"\x1b8g");
+        assert_eq!(p.screen().contents(), "abcdeg", "{rows} rows");
+    }
+    // One that has wrapped is still one line.
+    let mut p = Parser::new(4, 5, 10);
+    p.process(b"abcdefg");
+    p.screen_mut().set_size(3, 5);
+    assert_eq!(p.screen().contents(), "abcdefg");
+}
+
+#[test]
 fn csi_3j_clears_the_scrollback_only() {
     let mut p = screen("");
     for i in 0..10 {
