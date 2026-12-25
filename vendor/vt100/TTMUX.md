@@ -16,6 +16,8 @@ can fix what its panes run into. Changes from upstream:
   strikethrough, blink, hidden, and colon-form colours (`38:2::r:g:b`).
   An unknown `58;…` no longer leaks its arguments as other attributes.
 - `CSI f` (HVP) moves the cursor like `CSI H`.
+- `Screen::cursor_position` is the last column, not the one after it, while
+  the cursor waits to wrap.
 - A window title or icon name may contain `;`.
 - `Callbacks::unhandled_dcs` hands over DCS strings, for XTGETTCAP.
 - `Callbacks::reset` is called after a full reset (RIS).

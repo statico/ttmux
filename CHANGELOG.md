@@ -93,6 +93,8 @@
 - A kitty image that is sent first and placed after is drawn. Before, the pane
   stayed blank.
 - An animated kitty image shows its first frame. Before, it showed nothing.
+- A program that asks for the cursor position at the end of a full line gets the
+  last column, not the one after it.
 
 ## 1.4.1 — 2026-12-23
 

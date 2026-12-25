@@ -1628,6 +1628,17 @@ mod tests {
     }
 
     #[test]
+    fn a_cursor_waiting_to_wrap_is_reported_in_the_last_column() {
+        let mut p = vt100::Parser::new_with_callbacks(4, 5, 0, Sink::default());
+        p.process(b"abcde\x1b[6n");
+        assert_eq!(p.callbacks().replies, b"\x1b[1;5R");
+        // Where the app draws the cursor, too: past the edge it is not drawn.
+        assert_eq!(p.screen().cursor_position(), (0, 4));
+        p.process(b"f");
+        assert_eq!(p.screen().contents(), "abcdef");
+    }
+
+    #[test]
     fn modes_vt100_ignores_are_tracked_and_reported() {
         let mut p = vt100::Parser::new_with_callbacks(10, 20, 0, Sink::default());
         p.process(b"\x1b[?1004;2004h\x1b[?1004$p\x1b[?2004$p\x1b[?2026$p\x1b[?7777$p");

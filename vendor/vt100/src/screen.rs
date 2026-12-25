@@ -495,11 +495,12 @@ impl Screen {
 
     /// Returns the current cursor position of the terminal.
     ///
-    /// The return value will be (row, col).
+    /// The return value will be (row, col). After a character in the last
+    /// column the cursor is still in that column, waiting to wrap.
     #[must_use]
     pub fn cursor_position(&self) -> (u16, u16) {
         let pos = self.grid().pos();
-        (pos.row, pos.col)
+        (pos.row, pos.col.min(self.grid().size().cols - 1))
     }
 
     /// Returns terminal escape sequences sufficient to set the current
