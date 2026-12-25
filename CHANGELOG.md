@@ -143,6 +143,7 @@
 - `send-keys` types a word that ends in `+`, such as `1+`, whole.
 - `send-keys` keeps the spaces around a one-character word or a key name.
 - `send-keys` types words such as `F0` and `f42`, which are not keys.
+- `-t` finds a window whose name is a number, such as `404`.
 
 ## 1.4.1 — 2026-12-23
 

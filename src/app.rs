@@ -2119,9 +2119,12 @@ impl App {
     /// them the way the screen does, or names one as `new-window -n` did.
     fn window_index(&self, w: &Win) -> Result<usize> {
         match w {
+            // No such number may still be a name, as in tmux.
             Win::Index(n) => match n.checked_sub(1) {
                 Some(i) if i < self.tabs.len() => Ok(i),
-                _ => bail!("no window {n}"),
+                _ => self
+                    .window_index(&Win::Name(n.to_string()))
+                    .map_err(|_| anyhow::anyhow!("no window {n}")),
             },
             Win::Name(name) => self
                 .tabs
@@ -5090,6 +5093,19 @@ mod tests {
         // Without -d the new pane takes focus, as before.
         let out = run(&mut a, "split-window").unwrap();
         assert_eq!(format!("%{}", a.focus()), out);
+    }
+
+    #[test]
+    fn a_window_named_with_a_number_is_found_by_it() {
+        let mut a = app();
+        run(&mut a, "new-window -d -n 404").unwrap();
+        run(&mut a, "new-window -d -n 1").unwrap();
+        run(&mut a, "select-window -t 404").unwrap();
+        assert_eq!(a.tab, 1);
+        // A window's own number comes first.
+        run(&mut a, "select-window -t 1").unwrap();
+        assert_eq!(a.tab, 0);
+        assert!(run(&mut a, "select-window -t 9").is_err());
     }
 
     #[test]
