@@ -2590,6 +2590,31 @@ impl App {
         }
     }
 
+    /// Text pasted into the terminal. It goes where typing would, so an open
+    /// overlay gets it rather than the pane underneath, less the control
+    /// characters: a newline there would be Enter. An overlay with no field
+    /// to type in drops it, as its letters are commands. True if the frame
+    /// is dirty.
+    fn on_paste(&mut self, text: &str) -> Result<bool> {
+        let field = match &self.overlay {
+            // Like typing: what lands on the screen is the pane's echo, and
+            // that marks the frame dirty on its own.
+            Overlay::None => {
+                self.paste(text);
+                return Ok(false);
+            }
+            Overlay::Settings(s) => s.typing(),
+            Overlay::Help { .. } | Overlay::Welcome(_) => false,
+            _ => true,
+        };
+        if field {
+            for c in text.chars().filter(|c| !c.is_control()) {
+                self.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))?;
+            }
+        }
+        Ok(true)
+    }
+
     /// Type `text` into the focused pane as a paste.
     fn paste(&mut self, text: &str) {
         let id = self.focus();
@@ -3198,12 +3223,10 @@ impl App {
                         }
                         true
                     }
-                    // Like typing: what lands on the screen is the pane's
-                    // echo, and that marks the frame dirty on its own.
-                    Event::Paste(text) => {
-                        self.paste(&text);
-                        false
-                    }
+                    Event::Paste(text) => self.on_paste(&text).unwrap_or_else(|e| {
+                        self.note(format!("{e:#}"));
+                        true
+                    }),
                     Event::Resize(w, h) => {
                         self.area = Rect::new(0, 0, w, h);
                         self.relayout();
@@ -5156,6 +5179,38 @@ mod tests {
             a.show_options(Some("general.shell"), false).unwrap(),
             "/bin/cat"
         );
+    }
+
+    #[test]
+    fn a_paste_goes_to_the_open_overlay_and_not_the_pane_under_it() {
+        let mut a = app();
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut paste = |a: &mut App| {
+            let mut host = FakeHost::with(vec![Event::Paste("logs\n".into())]);
+            a.main_loop(&mut term, &mut host).unwrap();
+        };
+
+        a.dispatch(Action::CommandLine).unwrap();
+        paste(&mut a);
+        let Overlay::Command(c) = &a.overlay else {
+            panic!("the paste closed the command line");
+        };
+        assert_eq!(c.line(), "logs");
+
+        // No field to type into, and these letters are not keys to act on.
+        a.overlay = Overlay::Settings(Settings::new());
+        paste(&mut a);
+        assert!(matches!(a.overlay, Overlay::Settings(_)));
+        a.overlay = Overlay::Help { scroll: 0 };
+        paste(&mut a);
+        assert!(matches!(a.overlay, Overlay::Help { .. }));
+
+        // The pty echoes in order, so once this shows, so would a paste.
+        let id = a.focus();
+        a.slots.get_mut(&id).unwrap().pane.send(b"marker");
+        let text = |a: &App| a.slots[&id].pane.screen().contents();
+        assert!(pump_until(&mut a, |a| text(a).contains("marker")));
+        assert!(!text(&a).contains("logs"), "typed into the hidden pane");
     }
 
     #[test]

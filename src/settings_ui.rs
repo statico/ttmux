@@ -692,6 +692,11 @@ impl Settings {
         self.edit != Edit::None
     }
 
+    /// Editing text, so a letter is a letter and not a command or a binding.
+    pub fn typing(&self) -> bool {
+        !matches!(self.edit, Edit::None | Edit::Capture | Edit::CaptureNew)
+    }
+
     /// Scroll offset actually used, given a viewport of `rows` for `total` rows.
     fn eff_scroll(&self, rows: usize, total: usize) -> usize {
         if rows == 0 {

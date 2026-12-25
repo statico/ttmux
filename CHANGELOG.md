@@ -44,6 +44,8 @@
   server.
 - The command palette and `choose-pane` no longer crash the server when the
   terminal is one row high.
+- A paste goes to the command line, prompt or list that is open. Before, it was
+  typed into the pane underneath, where a newline would run it.
 
 ## 1.4.1 — 2026-12-23
 
