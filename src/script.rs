@@ -555,7 +555,7 @@ pub const COMMANDS: &[Spec] = &[
             },
         ],
         examples: &[
-            "ttmux set-option appearance.border_style divider",
+            "ttmux set-option appearance.border-style divider",
             "ttmux set-option appearance.gap 1",
             "ttmux set-option -p -t %3 @slot 3",
         ],
@@ -1837,9 +1837,9 @@ mod tests {
     #[test]
     fn set_option_keeps_the_key_and_the_rest_as_the_value() {
         assert_eq!(
-            parsed("set-option appearance.border_style divider"),
+            parsed("set-option appearance.border-style divider"),
             Cmd::SetOption {
-                key: "appearance.border_style".into(),
+                key: "appearance.border-style".into(),
                 value: "divider".into(),
             }
         );

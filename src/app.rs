@@ -5006,6 +5006,20 @@ mod tests {
     }
 
     #[test]
+    fn every_set_option_example_in_the_help_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = app();
+        a.cfg_path = dir.path().join("ttmux.toml");
+        let help = crate::script::COMMANDS.iter().flat_map(|c| c.examples);
+        // The ones with a quoted value or a pane of their own need a shell.
+        let plain = |e: &&&str| e.contains(" set-option ") && !e.contains(['\'', '"', '%']);
+        for e in help.filter(plain) {
+            let line = e.strip_prefix("ttmux ").unwrap();
+            run(&mut a, line).unwrap_or_else(|err| panic!("{e}: {err}"));
+        }
+    }
+
+    #[test]
     fn a_detached_split_or_window_leaves_focus_alone() {
         let mut a = app();
         let first = a.focus();
