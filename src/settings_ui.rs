@@ -1385,17 +1385,16 @@ fn draw_picker(
     );
     let x = r.x + prompt.chars().count() as u16;
     filter.draw_caret(buf, x, r.y, r.right());
-    for (i, a) in items
-        .iter()
-        .enumerate()
-        .take(r.h.saturating_sub(1) as usize)
-    {
+    // Scroll just far enough to keep the selection on screen.
+    let room = r.h.saturating_sub(1) as usize;
+    let first = (sel + 1).saturating_sub(room);
+    for (i, a) in items.iter().enumerate().skip(first).take(room) {
         let style = if i == sel {
             base.add_modifier(Modifier::REVERSED)
         } else {
             base
         };
-        put(buf, r.x, r.y + 1 + i as u16, a, r.w, style);
+        put(buf, r.x, r.y + 1 + (i - first) as u16, a, r.w, style);
     }
 }
 
@@ -1953,6 +1952,22 @@ mod tests {
         assert_eq!(s.on_key(k(KeyCode::Enter), &mut cfg), Outcome::Apply);
         assert_eq!(cfg.keys["f12"], "quit");
         assert!(!s.editing());
+    }
+
+    #[test]
+    fn the_action_picker_scrolls_to_the_selected_action() {
+        let (mut s, mut cfg) = (Settings::new(), Config::default());
+        let (w, h) = (80u16, 20u16);
+        s.section = KEYS;
+        s.on_key(c('a'), &mut cfg);
+        s.on_key(KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE), &mut cfg);
+        let last = ALL_ACTIONS.last().unwrap().to_string();
+        for _ in ALL_ACTIONS {
+            s.on_key(k(KeyCode::Down), &mut cfg);
+        }
+        let mut buf = Buffer::empty(TRect::new(0, 0, w, h));
+        s.draw(&mut buf, Rect::new(0, 0, w, h), &cfg);
+        assert!(text_of(&buf, w, h).contains(&last), "{last} is not drawn");
     }
 
     #[test]
