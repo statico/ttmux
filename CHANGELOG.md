@@ -122,6 +122,7 @@
   the socket directory is new.
 - The server no longer keeps a finished thread for each client that ever attached.
 - F13 to F20 reach the program in the pane, and `send-keys S-Tab` sends shift+tab.
+- `list-panes -F` knows `#{window_name}` and `#{window_active}`.
 
 ## 1.4.1 — 2026-12-23
 

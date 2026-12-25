@@ -1812,6 +1812,8 @@ impl App {
                     serde_json::json!({
                         "id": format!("%{id}"),
                         "window": w,
+                        "window_name": self.tab_label(w - 1, &self.tabs[w - 1]),
+                        "window_active": w - 1 == self.tab,
                         "width": r.w,
                         "height": r.h,
                         "title": title,
@@ -5437,6 +5439,19 @@ mod tests {
         a.cfg_path = path.clone();
         assert!(a.set_option("general.mouse", "false").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), text, "the bindings are gone");
+    }
+
+    #[test]
+    fn list_panes_can_print_the_window_a_pane_is_in() {
+        let mut a = app();
+        run(&mut a, "rename-window build").unwrap();
+        run(&mut a, "split-window").unwrap();
+        run(&mut a, "new-window -d -n logs").unwrap();
+        let out = run(
+            &mut a,
+            "list-panes -a -F #{window_index}:#{window_name}:#{window_active}",
+        );
+        assert_eq!(out.unwrap(), "1:build:1\n1:build:1\n2:logs:0\n");
     }
 
     #[test]

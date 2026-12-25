@@ -703,6 +703,7 @@ tmux's names work too, so a tmux format string runs as written:
 | pane | `width`, `height` | `pane_width`, `pane_height` |
 | pane | `active` | `pane_active` |
 | pane | `window` | `window_index` |
+| pane | `window_name`, `window_active` | the same |
 | pane | `pid` | `pane_pid` |
 | pane | `cwd` | `pane_current_path` |
 | pane | `dead` | `pane_dead` |
