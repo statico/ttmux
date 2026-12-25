@@ -6,6 +6,10 @@
   one repaint when it reads again. Before, the server closed the connection
   after 2 seconds, and the client quit with `truncated frame`.
 - The session log says when the server drops a client, and why.
+- A window command with no `-t` acts on the window that the script runs in, as
+  pane commands already did. Before, `ttmux kill-window` in a script killed the
+  window you were looking at. This applies to `rename-window`, `swap-window`,
+  `move-window` and `list-panes` too.
 
 ## 1.4.1 — 2026-12-23
 

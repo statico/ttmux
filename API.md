@@ -34,7 +34,7 @@ Inside the session, `-t` picks what the command acts on:
 | Command takes | What `-t` accepts | With no `-t` |
 |---|---|---|
 | A pane | a pane id from `list-panes`, such as `%3` or plain `3` | the pane the script runs in, else the focused pane |
-| A window | a window number counted from 1, or a window name | the current window |
+| A window | a window number counted from 1, or a window name | the window the script runs in, else the current window |
 
 The pane a script runs in is `$TTMUX_PANE`, which every pane has set, the
 way tmux sets `$TMUX_PANE`. So a script that captures or splits "its own"

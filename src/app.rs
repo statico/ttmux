@@ -1657,19 +1657,13 @@ impl App {
                 Ok(String::new())
             }
             Cmd::RenameWindow { target, name } => {
-                let i = match target {
-                    Some(n) => self.window_index(&n)?,
-                    None => self.tab,
-                };
+                let i = self.window_or_current(target.as_ref())?;
                 self.tabs[i].name = name;
                 self.tabs[i].renamed = true;
                 Ok(String::new())
             }
             Cmd::SwapWindow { src, dst } => {
-                let a = match src {
-                    Some(n) => self.window_index(&n)?,
-                    None => self.tab,
-                };
+                let a = self.window_or_current(src.as_ref())?;
                 let b = self.window_index(&dst)?;
                 self.tabs.swap(a, b);
                 // The user is still looking at the same panes, so follow the
@@ -1684,10 +1678,7 @@ impl App {
                 Ok(String::new())
             }
             Cmd::MoveWindow { src, dst } => {
-                let from = match src {
-                    Some(n) => self.window_index(&n)?,
-                    None => self.tab,
-                };
+                let from = self.window_or_current(src.as_ref())?;
                 let to = self.window_index(&dst)?;
                 let t = self.tabs.remove(from);
                 self.tabs.insert(to, t);
@@ -1710,10 +1701,7 @@ impl App {
                 Ok(String::new())
             }
             Cmd::KillWindow(target) => {
-                let i = match target {
-                    Some(n) => self.window_index(&n)?,
-                    None => self.tab,
-                };
+                let i = self.window_or_current(target.as_ref())?;
                 self.close_tab_at(i);
                 Ok(String::new())
             }
@@ -1771,7 +1759,7 @@ impl App {
         let tabs: Vec<usize> = if all {
             (0..self.tabs.len()).collect()
         } else {
-            vec![self.tab]
+            vec![self.window_or_current(None).unwrap_or(self.tab)]
         };
         let mut rows = vec![];
         for ti in tabs {
@@ -2089,6 +2077,17 @@ impl App {
                 .iter()
                 .position(|t| t.name == *name)
                 .ok_or_else(|| anyhow::anyhow!("no window named {name}")),
+        }
+    }
+
+    /// A named window, or the one the caller's pane is in, or the one in
+    /// view: `pane_or_focus` for windows. A script that kills "its" window
+    /// must not kill the one the user has switched to.
+    fn window_or_current(&self, target: Option<&Win>) -> Result<usize> {
+        match (target, self.caller) {
+            (Some(w), _) => self.window_index(w),
+            (None, Some(id)) => self.tab_of(id),
+            (None, None) => Ok(self.tab),
         }
     }
 
@@ -5037,6 +5036,42 @@ mod tests {
         a.move_pane_to_tab(id, 1, false).unwrap();
         assert_eq!(a.tabs[1].layout.zoomed, None, "zoom would hide the arrival");
         assert_eq!(a.tabs[1].focus, id);
+    }
+
+    #[test]
+    fn a_window_command_with_no_target_acts_on_the_window_it_runs_in() {
+        let mut a = app();
+        let script = a.focus();
+        // The user opens another window while a script runs in the first.
+        a.new_tab(None).unwrap();
+        let watched = a.focus();
+        let from_script = |a: &mut App, line: &str| {
+            let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+            let cmd = crate::script::parse(&words[0], &words[1..]).unwrap();
+            a.script_from(cmd, Some(script)).unwrap()
+        };
+
+        from_script(&mut a, "rename-window build");
+        assert_eq!(a.tabs[0].name, "build");
+        assert_ne!(a.tabs[1].name, "build", "renamed the window in view");
+        let panes = from_script(&mut a, "list-panes -F #{pane_id}");
+        assert_eq!(panes.trim(), format!("%{script}"));
+        from_script(&mut a, "move-window -t 2");
+        assert_eq!(a.tabs[1].name, "build");
+        from_script(&mut a, "swap-window -t 1");
+        assert_eq!(a.tabs[0].name, "build");
+        assert_eq!(a.focus(), watched, "the view stays where it was");
+    }
+
+    #[test]
+    fn kill_window_from_a_script_kills_the_window_it_runs_in() {
+        let mut a = app();
+        let script = a.focus();
+        a.new_tab(None).unwrap();
+        let watched = a.focus();
+        a.script_from(Cmd::KillWindow(None), Some(script)).unwrap();
+        assert!(a.slots.contains_key(&watched), "killed the window in view");
+        assert!(!a.slots.contains_key(&script));
     }
 
     #[test]
