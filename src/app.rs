@@ -1070,7 +1070,11 @@ impl App {
             .iter()
             .position(|c| c.is_whitespace())
             .map_or(chars.len(), |i| at + i);
-        Some(chars[start..end].iter().collect())
+        // `chars` has a wide character twice and no combining marks, so take
+        // the text itself from the cells.
+        let cols = pane.cols as usize;
+        let cell = |i: usize| (up + 1 + (i / cols) as isize, (i % cols) as u16);
+        Some(pane.text_between(cell(start), cell(end - 1)))
     }
 
     /// Option-click: open the file under the pointer. False, with nothing

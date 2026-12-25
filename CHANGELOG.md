@@ -153,6 +153,8 @@
 - In copy mode, the cursor stays in view when you scroll with the wheel or a
   scroll key.
 - The prefix and `r` reload the config in the tmux and screen presets too.
+- Option-click opens a file with wide or combining characters in its name, such as
+  `日本.md`.
 
 ## 1.4.1 — 2026-12-23
 
