@@ -1540,18 +1540,12 @@ impl App {
                 let Some(s) = self.slots.get_mut(&id) else {
                     bail!("no pane %{id}");
                 };
-                let text = s.pane.dump(history.is_some());
                 // `-S -N`: only the last N lines of scrollback above the
                 // screen, so a poll for new output is not the whole history.
-                Ok(match history {
-                    Some(Some(n)) => {
-                        let rows = usize::from(s.pane.rows);
-                        let lines: Vec<&str> = text.lines().collect();
-                        let keep = lines.len().min(rows + n);
-                        lines[lines.len() - keep..].join("\n")
-                    }
-                    _ => text,
-                })
+                Ok(s.pane.dump(match history {
+                    None => 0,
+                    Some(n) => n.unwrap_or(usize::MAX),
+                }))
             }
             Cmd::Split {
                 target,
@@ -5909,6 +5903,22 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         f(a)
+    }
+
+    #[test]
+    fn capture_pane_with_a_line_count_takes_only_that_much_history() {
+        let mut a = app_running("seq 1 100; printf '\\033[H\\033[2Jprompt'; sleep 60");
+        assert!(pump_until(&mut a, |a| a.slots[&a.focus()]
+            .pane
+            .screen()
+            .contents()
+            .contains("prompt")));
+        // The screen under the prompt is blank, which is not more history.
+        let out = run(&mut a, "capture-pane -S -2").unwrap();
+        assert_eq!(out.lines().count(), 3, "{out}");
+        let all = run(&mut a, "capture-pane -S -").unwrap();
+        let out = run(&mut a, &format!("capture-pane -S -{}", usize::MAX)).unwrap();
+        assert_eq!(out, all);
     }
 
     #[test]

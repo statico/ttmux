@@ -894,15 +894,15 @@ impl Pane {
         self.parser.screen_mut().set_scrollback(0);
     }
 
-    /// The pane's text, for `capture-pane`. With `history`, the scrollback
-    /// comes first: one line per step back, because a screenful at a time
-    /// would double up wherever the history is not a whole number of screens.
-    pub fn dump(&mut self, history: bool) -> String {
+    /// The pane's text, for `capture-pane`. The last `history` lines of
+    /// scrollback come first: one line per step back, because a screenful at a
+    /// time would double up wherever that is not a whole number of screens.
+    pub fn dump(&mut self, history: usize) -> String {
         let mut lines: Vec<String> = vec![];
-        if history {
+        if history > 0 {
             self.parser.screen_mut().set_scrollback(usize::MAX);
             let oldest = self.parser.screen().scrollback();
-            for at in (1..=oldest).rev() {
+            for at in (1..=oldest.min(history)).rev() {
                 self.parser.screen_mut().set_scrollback(at);
                 if let Some(row) = self.parser.screen().rows(0, self.cols).next() {
                     lines.push(row);

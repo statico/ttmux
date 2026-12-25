@@ -108,6 +108,8 @@
 - A key binding on `shift+tab` or `backtab` works.
 - A client that the server turns away says why, such as a protocol mismatch, and
   not "server did not say hello".
+- `capture-pane -S -N` gives N lines of history also when the bottom of the screen
+  is blank.
 
 ## 1.4.1 — 2026-12-23
 
