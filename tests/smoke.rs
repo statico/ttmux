@@ -614,6 +614,26 @@ fn a_help_flag_inside_a_value_is_part_of_the_value() {
 }
 
 #[test]
+
+fn help_for_a_session_command_does_not_run_it() {
+    for args in [
+        &["kill-session", "-t", "test", "--help"][..],
+        &["upgrade", "--help"],
+        &["attach", "-h"],
+    ] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))
+            .args(args)
+            .env("TTMUX_CONFIG", "/tmp/ttmux-cli-test.toml")
+            .env("TTMUX_SOCKET", "/tmp/ttmux-cli-test-nobody.sock")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("upgrade [-t NAME]"), "{args:?}: {out:?}");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+}
+
+#[test]
 fn the_cli_answers_without_a_terminal() {
     let run = |args: &[&str]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))

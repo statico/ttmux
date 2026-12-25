@@ -114,6 +114,13 @@ fn run() -> Result<ExitCode> {
         Some(Ok(v)) => v,
         None => "attach".into(),
     };
+    // Asking what `kill-server` does must not do it.
+    let ours = ["new", "attach", "a", "at"].contains(&verb.as_str())
+        || SESSION_COMMANDS.contains(&verb.as_str());
+    if ours && rest.iter().any(|a| a == "-h" || a == "--help") {
+        ttmux::say(format_args!("{USAGE}\n{}", script::usage()));
+        return Ok(ExitCode::SUCCESS);
+    }
     match verb.as_str() {
         "new" | "new-session" => {
             let name = target(&rest, &["-s", "-t"])?.unwrap_or_else(default_session);
