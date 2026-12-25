@@ -73,6 +73,8 @@
   Before, it unbound a key or deleted a command that was not highlighted.
 - Settings: you can change a binding that the config spells another way, such as
   `option+f9` for `alt+f9`.
+- Settings: Enter on a list that you did not edit no longer splits an item at
+  its comma.
 
 ## 1.4.1 — 2026-12-23
 

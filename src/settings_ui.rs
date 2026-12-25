@@ -907,7 +907,13 @@ impl Settings {
             // Tab and the arrows commit and move on, as in a spreadsheet, so
             // moving away from a row never drops what was typed in it.
             KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {
-                match set(cfg, self.section, self.row, buf.text()) {
+                let done = match fields(cfg, self.section).into_iter().nth(self.row) {
+                    // Writing it back is not always a no-op: a list splits at
+                    // a comma inside an item.
+                    Some(f) if f.value == buf.text() => Ok(()),
+                    _ => set(cfg, self.section, self.row, buf.text()),
+                };
+                match done {
                     Ok(()) => {
                         self.edit = Edit::None;
                         self.error = None;
@@ -1726,6 +1732,17 @@ mod tests {
             cfg.status.footer.left,
             vec!["session".to_string(), "time".into()]
         );
+    }
+
+    #[test]
+    fn leaving_a_list_field_as_it_was_does_not_split_it_again() {
+        let (mut s, mut cfg) = (Settings::new(), Config::default());
+        let args = vec!["-c".to_string(), "echo a,b".into()];
+        cfg.general.shell_args = args.clone();
+        goto(&mut s, &cfg, 0, "shell-args");
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        assert_eq!(cfg.general.shell_args, args);
     }
 
     #[test]
