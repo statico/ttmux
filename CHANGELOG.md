@@ -120,6 +120,7 @@
 - A client that fell behind gets the right cursor shape when it catches up.
 - Commands that you start at the same time no longer fail with "File exists" when
   the socket directory is new.
+- The server no longer keeps a finished thread for each client that ever attached.
 
 ## 1.4.1 — 2026-12-23
 

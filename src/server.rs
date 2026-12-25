@@ -80,6 +80,15 @@ struct State {
     writers: Vec<thread::JoinHandle<()>>,
 }
 
+impl State {
+    /// A finished thread keeps its stack until its handle goes, so the ones
+    /// whose clients have left go here.
+    fn keep_writer(&mut self, writer: thread::JoinHandle<()>) {
+        self.writers.retain(|w| !w.is_finished());
+        self.writers.push(writer);
+    }
+}
+
 /// Everything the client threads, the backend and the host share.
 struct Hub {
     state: Mutex<State>,
@@ -571,7 +580,7 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
             // on its last frame with its keys still going to the panes.
             let _ = out.sock.shutdown(std::net::Shutdown::Both);
         });
-        hub.state.lock().unwrap().writers.push(writer);
+        hub.state.lock().unwrap().keep_writer(writer);
     }
 
     loop {
@@ -668,7 +677,7 @@ fn mirror(mut rd: UnixStream, mut out: UnixStream, hub: &Hub, v: u32) {
     // The app drops its sender on this, which ends the writer.
     let _ = hub.mirrors.send(MirrorEvent::Close(id));
     let _ = rd.shutdown(std::net::Shutdown::Both);
-    hub.state.lock().unwrap().writers.push(writer);
+    hub.state.lock().unwrap().keep_writer(writer);
 }
 
 /// Parse one scripted command and run it on the app thread, waiting for the
@@ -1180,5 +1189,44 @@ mod tests {
         let screen = &hub.state.lock().unwrap().screen;
         let row: String = snapshot(screen).into_iter().map(|c| c.symbol).collect();
         assert_eq!(row, "世cd");
+    }
+
+    #[test]
+    fn a_client_that_left_leaves_no_writer_behind() {
+        let hub = Arc::new(Hub {
+            state: Mutex::new(State {
+                clients: vec![],
+                size: (4, 1),
+                screen: Buffer::empty(ratatui::layout::Rect::new(0, 0, 4, 1)),
+                cursor: None,
+                next_id: 1,
+                writers: vec![],
+            }),
+            events: mpsc::channel().0,
+            jobs: mpsc::channel().0,
+            kill: AtomicBool::new(false),
+            colours: Mutex::new(None),
+            env: Mutex::new(None),
+            handovers: Mutex::new(vec![]),
+            mirrors: mpsc::channel().0,
+        });
+        for _ in 0..5 {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let hello = ClientMsg::Hello {
+                proto: proto::PROTOCOL,
+                cols: 4,
+                rows: 1,
+                term: String::new(),
+                colours: None,
+                env: vec![],
+            };
+            proto::write_msg(&mut client, &hello).unwrap();
+            drop(client);
+            client_thread(server, hub.clone());
+            // Its writer hears of it a moment later.
+            thread::sleep(Duration::from_millis(50));
+        }
+        let writers = hub.state.lock().unwrap().writers.len();
+        assert_eq!(writers, 1, "kept the threads of clients long gone");
     }
 }
