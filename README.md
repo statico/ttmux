@@ -267,7 +267,7 @@ ttmux capture-pane -t %2 -S -             # read a pane, scrollback and all
 ttmux new-window                          # open a tab, prints its number
 ttmux select-pane -t %2                   # or -L -R -U -D
 ttmux list-panes                          # %2: [80x24] zsh (active)
-ttmux list-windows                        # 1:build (2 panes) (active)
+ttmux list-windows                        # 1: build (2 panes) (active)
 ttmux rename-window build                 # name a window
 ttmux display-message "done"              # show text in the status bar
 ttmux join-pane -s %3 -t 2                # move a pane into window 2

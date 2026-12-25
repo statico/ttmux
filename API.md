@@ -610,8 +610,8 @@ is the exception: `keys.<chord>` takes any chord you invent, dots included.
 
 The value is written back through the config file, so ttmux rewrites the
 whole file. Comments you wrote in it are lost, and the keys come back in
-alphabetical order. The settings screen does the same thing. Keep the file
-in version control if the comments matter.
+alphabetical order. The settings screen keeps both. Keep the file in version
+control if the comments matter.
 
 A key that starts with `@` is a pane option instead, as tmux's
 `set-option -p` has them. It is a string kept on the pane, not in the
