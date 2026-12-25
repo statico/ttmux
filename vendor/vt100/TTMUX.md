@@ -34,6 +34,8 @@ can fix what its panes run into. Changes from upstream:
 - `CSI f` (HVP) moves the cursor like `CSI H`.
 - `Screen::cursor_position` is the last column, not the one after it, while
   the cursor waits to wrap.
+- `CSI ? 7 l` (DECAWM) keeps text on its row, and `Screen::autowrap` reports
+  it.
 - A window title or icon name may contain `;`.
 - `Callbacks::unhandled_dcs` hands over DCS strings, for XTGETTCAP.
 - `Callbacks::reset` is called after a full reset (RIS).

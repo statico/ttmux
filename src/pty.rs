@@ -174,6 +174,7 @@ fn mode_status(sink: &Sink, screen: &vt100::Screen, mode: u16) -> u8 {
     use vt100::{MouseProtocolEncoding as E, MouseProtocolMode as M};
     let on = match mode {
         1 => screen.application_cursor(),
+        7 => screen.autowrap(),
         25 => !screen.hide_cursor(),
         47 | 1047 | 1049 => screen.alternate_screen(),
         9 => screen.mouse_protocol_mode() == M::Press,

@@ -176,6 +176,7 @@
   background colour. Before, vim with a coloured background left stripes.
 - Programs that repeat a character with `CSI b`, as newer versions of ncurses do
   for long lines, draw all of it and not one character.
+- Programs can turn off line wrapping (`tput rmam`).
 
 ## 1.4.1 — 2026-12-23
 

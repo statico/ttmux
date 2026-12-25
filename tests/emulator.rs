@@ -250,6 +250,27 @@ fn a_huge_count_does_no_more_than_fill_the_screen() {
 }
 
 #[test]
+fn text_stays_on_its_row_while_autowrap_is_off() {
+    // fastfetch turns it off so that a long line does not break its logo.
+    let long = "abcdefghijklmnopqrstuvwxyz";
+    let mut p = screen(&format!("\x1b[?7l{long}\r\n{long}"));
+    assert_eq!(
+        p.screen().contents(),
+        "abcdefghijklmnopqrsz\nabcdefghijklmnopqrsz"
+    );
+    assert_eq!(p.screen().cursor_position(), (1, 19));
+    // The cursor is on the last column, not past it: erase takes that too.
+    p.process(b"\x1b[K");
+    assert!(p.screen().contents().ends_with("\nabcdefghijklmnopqrs"));
+    // A wide character does not fit in the one column that is left.
+    p.process("\x1b[H\x1b[2J\x1b[1;20H界".as_bytes());
+    assert_eq!(p.screen().contents(), "");
+    p.process(b"\x1b[H\x1b[?7h");
+    p.process(long.as_bytes());
+    assert_eq!(p.screen().contents(), long);
+}
+
+#[test]
 fn text_wraps_on_tiny_screens() {
     // A one-row pane: wrapping scrolls the row just written away. Issue #2.
     let mut p = Parser::new(1, 5, 10);
