@@ -317,6 +317,7 @@ clipboard = true             # programs can copy with OSC 52
 notifications = true         # programs can send OSC 9, 99, and 777
 progress-bar = true          # show the active tab's OSC 9;4 progress
 copy-mode = false            # tmux's copy mode and mouse-drag copy
+rewrap-prompt = false        # on a new width, wrap the shell prompt too, as tmux does
 remain-on-exit = false       # keep a pane after its program exits, for respawn-pane
 update-environment = ["SSH_AUTH_SOCK", "DISPLAY"]  # taken from each client that attaches
 debug = false                # more in the session log, for `connect` trouble
@@ -473,8 +474,10 @@ ttmux supports these terminal features for programs in a pane:
 - [OSC 7501 program status](https://www.superlogical.com/rex/docs/build/program-status):
   a program that reports `working`, `blocked`, `done`, or `error` sets the
   agent mark of its pane. See [Coding-agent alerts](#coding-agent-alerts).
-- Shell prompt marks (OSC 133 `A`), which clear the status of the last
-  command
+- Shell prompt marks (OSC 133 `A` and `C`), which clear the status of the last
+  command, and show where the prompt starts. When a pane changes width, long
+  lines wrap again, but the prompt is left for the shell to draw again, as in
+  Ghostty. To wrap it too, as in tmux, set `general.rewrap-prompt = true`.
 - Answers to cursor position and status (DSR 5, 6), device attributes (DA1,
   DA2), XTVERSION, window size (`CSI 18t`), mode (DECRQM), color (OSC 10,
   11) and XTGETTCAP queries, so fzf, neovim and fish do not stall

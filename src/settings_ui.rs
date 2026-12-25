@@ -289,6 +289,7 @@ fn fields(cfg: &Config, section: usize) -> Vec<Field> {
                 bool_f("remain-on-exit", g.remain_on_exit),
                 list_f("update-environment", &g.update_environment),
                 bool_f("debug", g.debug),
+                bool_f("rewrap-prompt", g.rewrap_prompt),
             ]
         }
         1 => {
@@ -457,6 +458,7 @@ fn set(cfg: &mut Config, section: usize, index: usize, value: &str) -> Result<()
         (0, 15) => cfg.general.remain_on_exit = parse_bool(value),
         (0, 16) => cfg.general.update_environment = parse_list(value),
         (0, 17) => cfg.general.debug = parse_bool(value),
+        (0, 18) => cfg.general.rewrap_prompt = parse_bool(value),
 
         (1, 0) => {
             cfg.appearance.border_style = match value {

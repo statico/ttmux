@@ -689,7 +689,8 @@ impl App {
                         points.push(c.cursor);
                         points.extend(c.anchor);
                     }
-                    slot.pane.resize(cols, rows, &mut points);
+                    let rewrap = self.cfg.general.rewrap_prompt;
+                    slot.pane.resize(cols, rows, rewrap, &mut points);
                     // Reflow moves every line, so the cells the standing
                     // images were captured at no longer mean anything.
                     slot.images.clear();
@@ -1450,7 +1451,8 @@ impl App {
                 if let Some(s) = self.slots.get_mut(&id) {
                     if s.pane.remote.is_none() {
                         self.pinned.insert(id);
-                        s.pane.resize(cols, rows, &mut []);
+                        let rewrap = self.cfg.general.rewrap_prompt;
+                        s.pane.resize(cols, rows, rewrap, &mut []);
                         s.images.clear();
                     }
                 }

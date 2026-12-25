@@ -67,6 +67,29 @@ struct Sink {
     reports: crate::agent::Reports,
     /// The child's progress bar (OSC 9;4), and when it last said so.
     progress: Option<(Progress, Instant)>,
+    /// The prompt the shell last marked, until it runs a command.
+    prompt: Option<Prompt>,
+    /// The shell marks where a command starts too, so a mark that stands is
+    /// one of a prompt that is still up.
+    marks_commands: bool,
+}
+
+/// A shell prompt, as OSC 133 `A` marks it.
+#[derive(Debug, Clone, Copy)]
+struct Prompt {
+    /// Where it starts, counted as `scrolled_off` counts.
+    line: isize,
+    /// How much of it the shell draws again after a resize.
+    redraw: Redraw,
+    /// The process group in front when it was drawn, once `pump` has looked.
+    owner: Option<Option<libc::pid_t>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Redraw {
+    None,
+    Last,
+    All,
 }
 
 /// How long a progress report holds. Ghostty's own limit: a program that died
@@ -212,6 +235,8 @@ impl vt100::Callbacks for Sink {
         self.theme_reports = false;
         self.reports = Default::default();
         self.progress = None;
+        self.prompt = None;
+        self.marks_commands = false;
     }
     fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
         // A pane can put anything here; a TAB or other control character draws
@@ -358,7 +383,7 @@ impl vt100::Callbacks for Sink {
         self.replies.extend_from_slice(b"\x1b\\");
     }
 
-    fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]], bel: bool) {
+    fn unhandled_osc(&mut self, screen: &mut vt100::Screen, params: &[&[u8]], bel: bool) {
         let end: &str = if bel { "\x07" } else { "\x1b\\" };
         match params {
             // Colour queries: neovim picks light or dark from the answer.
@@ -376,9 +401,26 @@ impl vt100::Callbacks for Sink {
                 .extend_from_slice(format!("\x1b]7501;?{end}").as_bytes()),
             [b"7501", body] => self.reports.apply(body),
             // A new shell prompt ends whatever the last command reported.
-            [b"133", b"A", ..] => {
+            [b"133", b"A", options @ ..] => {
                 self.reports.prompt();
                 self.progress = None;
+                // `k=s` is the prompt for the next line of a command.
+                if !screen.alternate_screen() && !options.contains(&&b"k=s"[..]) {
+                    let has = |option: &[u8]| options.contains(&option);
+                    self.prompt = Some(Prompt {
+                        line: screen.scrolled_off() as isize + screen.cursor_position().0 as isize,
+                        redraw: match () {
+                            () if has(b"redraw=0") => Redraw::None,
+                            () if has(b"redraw=last") => Redraw::Last,
+                            () => Redraw::All,
+                        },
+                        owner: None,
+                    });
+                }
+            }
+            [b"133", b"C", ..] => {
+                self.prompt = None;
+                self.marks_commands = true;
             }
             // A progress bar, not a notification. The outer terminal has one
             // bar for every pane, so the app picks whose to show.
@@ -624,26 +666,44 @@ impl Pane {
 
     /// Resize both the emulator and the child's pty. A new width wraps long
     /// lines again. Each (line, column) in `points`, counted as `scrolled_off`
-    /// counts, moves with its text, and so does a view that is not live.
-    pub fn resize(&mut self, cols: u16, rows: u16, points: &mut [(isize, u16)]) {
+    /// counts, moves with its text, and so does a view that is not live. The
+    /// prompt is cut, for the shell to draw again, unless `rewrap_prompt`.
+    pub fn resize(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        rewrap_prompt: bool,
+        points: &mut [(isize, u16)],
+    ) {
         if (cols, rows) == (self.cols, self.rows) || cols == 0 || rows == 0 {
             return;
         }
         self.cols = cols;
         self.rows = rows;
         let was = self.scrolled_off() as isize;
-        let screen = self.parser.screen_mut();
+        let prompt = if rewrap_prompt {
+            None
+        } else {
+            self.prompt_start()
+        };
+        let mark = self.parser.callbacks().prompt.map_or(0, |p| p.line);
         let mut moving = points.to_vec();
-        moving.push((was - self.scroll as isize, 0));
-        screen.resize(rows, cols, None, &mut moving);
+        moving.extend([(mark, 0), (was - self.scroll as isize, 0)]);
+        let screen = self.parser.screen_mut();
+        screen.resize(rows, cols, prompt, &mut moving);
         let now = screen.scrolled_off() as isize;
-        if screen.alternate_screen() {
+        let alternate = screen.alternate_screen();
+        let (top, _) = moving.pop().unwrap_or_default();
+        let (mark, _) = moving.pop().unwrap_or_default();
+        if let Some(prompt) = &mut self.parser.callbacks_mut().prompt {
+            prompt.line = mark;
+        }
+        if alternate {
             // These are on a screen that is cut, not wrapped again.
             for point in points {
                 *point = (point.0 + now - was, point.1.min(cols - 1));
             }
         } else {
-            let (top, _) = moving.pop().unwrap_or_default();
             points.copy_from_slice(&moving);
             if self.scroll > 0 || self.frozen {
                 self.scroll = (now - top).max(0) as usize;
@@ -750,6 +810,11 @@ impl Pane {
             self.send(&replies);
         }
         let sink = self.parser.callbacks_mut();
+        if let Some(prompt) = &mut sink.prompt {
+            prompt
+                .owner
+                .get_or_insert_with(|| self.master.process_group_leader());
+        }
         if sink.synced.is_some_and(|t| t.elapsed() >= SYNC_TIMEOUT) {
             sink.synced = None;
         }
@@ -889,11 +954,50 @@ impl Pane {
     /// Whether this is a shell with nothing running in the foreground. Never
     /// true of a pane started with a command, or of one on another host.
     pub fn at_prompt(&self) -> bool {
-        self.start_command.is_none()
-            && self
-                .master
-                .process_group_leader()
-                .is_some_and(|pg| self.pid() == Some(pg as u32))
+        self.start_command.is_none() && self.child_in_front()
+    }
+
+    fn child_in_front(&self) -> bool {
+        self.master
+            .process_group_leader()
+            .is_some_and(|pg| self.pid() == Some(pg as u32))
+    }
+
+    /// The line where the prompt that is up now starts, if the shell draws it
+    /// again after a resize. A shell that does not mark its prompts, or that
+    /// is out of sight behind an ssh, is taken to have one of a single line, and
+    /// a row above it that fills the width.
+    fn prompt_start(&mut self) -> Option<isize> {
+        if self.parser.screen().alternate_screen() {
+            return None;
+        }
+        let sink = self.parser.callbacks();
+        let ends = sink.marks_commands;
+        // One that something since gone drew says nothing about what is here.
+        let mark = sink.prompt.filter(|p| {
+            p.owner == Some(self.master.process_group_leader()) && (ends || self.child_in_front())
+        });
+        match mark {
+            Some(p) if p.redraw == Redraw::All => return Some(p.line),
+            Some(p) if p.redraw == Redraw::None => return None,
+            None if !self.at_prompt() && (self.remote.is_none() || ends) => return None,
+            _ => {}
+        }
+        // The live rows, whatever the view is scrolled to.
+        self.parser.screen_mut().set_scrollback(0);
+        let screen = self.parser.screen();
+        let mut row = screen.cursor_position().0;
+        while row > 0 && screen.row_wrapped(row - 1) {
+            row -= 1;
+        }
+        // A row that fills the width right above is likely a first line drawn
+        // to fit, with a ruler or the time on the right.
+        let last = screen.size().1 - 1;
+        let full = |row| screen.cell(row, last).is_some_and(|c| c.has_contents());
+        if mark.is_none() && row > 0 && full(row - 1) {
+            row -= 1;
+        }
+        Some(screen.scrolled_off() as isize + row as isize)
     }
 
     pub fn is_dead(&self) -> bool {
@@ -1275,7 +1379,7 @@ mod tests {
     fn resize_changes_the_emulator_size() {
         let mut p = pane("printf hi; sleep 1", 40, 10);
         assert!(pump_until(&mut p, |p| p.screen().contents().contains("hi")));
-        p.resize(60, 20, &mut []);
+        p.resize(60, 20, false, &mut []);
         assert_eq!(p.screen().size(), (20, 60));
         assert_eq!((p.cols, p.rows), (60, 20));
     }
@@ -1296,7 +1400,7 @@ mod tests {
         let top = |p: &Pane| p.screen().rows(0, 11).next().unwrap();
         let was = top(&p);
         for cols in [20, 30, 20, 40] {
-            p.resize(cols, 10, &mut []);
+            p.resize(cols, 10, false, &mut []);
             // What scrolls off next must not pull the view along either.
             p.pump();
             assert_eq!(top(&p)[..7], was[..7], "{cols} columns");
@@ -1304,8 +1408,105 @@ mod tests {
         assert_eq!(p.scroll, 20);
         // A live view stays live.
         p.scroll_to_bottom();
-        p.resize(20, 10, &mut []);
+        p.resize(20, 10, false, &mut []);
         assert_eq!(p.scroll, 0);
+    }
+
+    /// The rows of a pane that printed a long line, `mark`, and a prompt of a
+    /// ruler and a line with the time on the right, once it is 10 wide.
+    fn prompt_at_10(mark: &str, after: &str, rewrap: bool, command: bool) -> Vec<String> {
+        let mut p = pane(
+            &format!(
+                "printf 'abcdefghijklmnop\\r\\n{mark}------------------\\r\\n$ abc       12:00{after}'; sleep 60"
+            ),
+            20,
+            7,
+        );
+        p.start_command = command.then(String::new);
+        assert!(pump_until(&mut p, |p| p
+            .screen()
+            .contents()
+            .contains("12:00")));
+        p.resize(10, 7, rewrap, &mut []);
+        let rows = p.screen().rows(0, 10).map(|r| r.trim_end().to_string());
+        rows.filter(|r| !r.is_empty()).collect()
+    }
+
+    #[test]
+    fn a_new_width_leaves_the_prompt_for_the_shell_to_draw_again() {
+        const A: &str = "\\033]133;A\\007";
+        let text = ["abcdefghij", "klmnop"];
+        let whole = [&text[..], &["----------", "$ abc"]].concat();
+        let line = [&text[..], &["----------", "--------", "$ abc"]].concat();
+        let none = [&line[..], &["  12:00"]].concat();
+        // The shell marks where its prompt starts, or only the line that the
+        // cursor is on is known to be one.
+        assert_eq!(prompt_at_10(A, "", false, false), whole);
+        assert_eq!(prompt_at_10("", "", false, false), line);
+        // tmux's way, on request.
+        assert_eq!(prompt_at_10(A, "", true, false), none);
+        // A program that is not a shell has no prompt, unless it says so.
+        assert_eq!(prompt_at_10("", "", false, true), none);
+        assert_eq!(prompt_at_10(A, "", false, true), whole);
+        // What the shell says it draws again, as kitty and Ghostty have it.
+        let (no, last) = (
+            A.replace("A", "A;redraw=0"),
+            A.replace("A", "A;redraw=last"),
+        );
+        assert_eq!(prompt_at_10(&no, "", false, false), none);
+        assert_eq!(prompt_at_10(&last, "", false, false), line);
+        // The next line of a command being typed is not a new prompt.
+        let second = A.replace("A", "A;k=s");
+        assert_eq!(prompt_at_10(&second, "", false, false), line);
+        // Once the command runs, its prompt is text like any other.
+        let ran = "\\r\\n\\033]133;C\\007";
+        assert_eq!(prompt_at_10(A, ran, false, false), none);
+    }
+
+    #[test]
+    fn a_full_row_over_an_unmarked_prompt_is_part_of_it() {
+        // A ruler, or a first line with something at its right end. Wrapped,
+        // it leaves one row behind at every step of a divider drag.
+        let mut p = pane(
+            "printf 'abcdefghijklmnopqrst\\r\\n--------------------\\r\\n$ '; sleep 60",
+            20,
+            7,
+        );
+        assert!(pump_until(&mut p, |p| p.screen().contents().contains("$ ")));
+        for cols in [15, 10, 20] {
+            p.resize(cols, 7, false, &mut []);
+        }
+        assert_eq!(
+            p.screen().contents(),
+            "abcdefghijklmnopqrst\n----------\n$ "
+        );
+    }
+
+    #[test]
+    fn a_prompt_mark_moves_with_its_text_and_ends_with_its_program() {
+        let mut p = pane(
+            "printf 'abcdefghijklmnop\\r\\n\\033]133;A\\007------------------\\r\\n$ '; sleep 60",
+            20,
+            7,
+        );
+        assert!(pump_until(&mut p, |p| p.screen().contents().contains("$ ")));
+        for cols in [10, 6, 20, 5] {
+            p.resize(cols, 7, false, &mut []);
+        }
+        // Cut at every width, and never wrapped.
+        assert_eq!(p.screen().contents(), "abcdefghijklmnop\n-----\n$ ",);
+
+        // An ssh that marked its prompt and is gone leaves no prompt behind.
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.arg("-i");
+        cmd.env("PS1", "$ ");
+        let mut p = Pane::spawn_cmd(1, cmd, 100, 40, 10).unwrap();
+        assert!(pump_until(&mut p, |p| p.at_prompt()));
+        p.send(b"sh -c 'printf \"\\033]133;C\\007\\033]133;A\\007far\"; sleep 0.3; echo; echo abcdefghijklmnopqrst'\n");
+        assert!(pump_until(&mut p, |p| p.at_prompt()
+            && p.screen().contents().contains("\nabcdefghijklmnopqrst\n")));
+        p.resize(10, 10, false, &mut []);
+        assert!(p.screen().contents().contains("\nabcdefghijklmnopqrst\n"));
     }
 
     #[test]

@@ -384,6 +384,10 @@ pub struct General {
     /// into a paste buffer. Off by default, because programs that copy on
     /// their own (coding agents, editors) want the drag for themselves.
     pub copy_mode: bool,
+    /// Wrap a shell prompt again too when its pane changes width, as tmux
+    /// does. Off, it is left for the shell to draw again, as in Ghostty:
+    /// most shells do, and would leave bits of a wrapped one behind.
+    pub rewrap_prompt: bool,
     /// Keep a pane on screen after its program exits, with its last output,
     /// for `respawn-pane` to restart. tmux's `remain-on-exit`.
     pub remain_on_exit: bool,
@@ -420,6 +424,7 @@ impl Default for General {
             notifications: true,
             progress_bar: true,
             copy_mode: false,
+            rewrap_prompt: false,
             remain_on_exit: false,
             prefix_timeout_ms: 1500,
             keys_preset: KeysPreset::default(),

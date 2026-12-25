@@ -192,6 +192,9 @@
 - Long lines wrap again when a pane changes width, in the history too, as in
   tmux and Ghostty. Before, a narrower pane cut them for good. A view that is
   scrolled back and a copy-mode selection stay on their text.
+- `general.rewrap-prompt` sets what happens to the shell prompt then. Off, the
+  default, it is left for the shell to draw again, as in Ghostty. On, it wraps
+  like other text, as in tmux, which can leave bits of old prompts on screen.
 
 ## 1.4.1 — 2026-12-23
 
