@@ -686,13 +686,10 @@ impl Pane {
                                 }
                                 let (row, col) = self.parser.screen().cursor_position();
                                 let mut pending = self.images.borrow_mut();
-                                // A video redraws the same cell every frame;
-                                // only the newest frame is worth sending.
-                                pending.retain(|i| (i.row, i.col) != (row, col));
-                                if pending.len() >= MAX_PENDING_IMAGES {
+                                graphics::hold(&mut pending, Image { row, col, bytes });
+                                if pending.len() > MAX_PENDING_IMAGES {
                                     pending.remove(0);
                                 }
-                                pending.push(Image { row, col, bytes });
                             }
                         }
                     }
@@ -1421,6 +1418,27 @@ mod tests {
         assert!(p.take_images().is_empty());
         // And no part of the payload landed on the screen.
         assert!(!p.screen().contents().contains("PAYLOAD"));
+    }
+
+    #[test]
+    fn a_kitty_image_sent_then_placed_at_one_cell_keeps_both_parts() {
+        let mut p = pane(
+            "printf '\\033_Ga=t,i=1;AAAA\\033\\\\\\033_Ga=p,i=1\\033\\\\done'",
+            40,
+            10,
+        );
+        assert!(pump_until(&mut p, |p| p
+            .screen()
+            .contents()
+            .contains("done")));
+        let imgs: Vec<_> = p.take_images().into_iter().map(|i| i.bytes).collect();
+        assert_eq!(
+            imgs,
+            [
+                &b"\x1b_Ga=t,i=1;AAAA\x1b\\"[..],
+                &b"\x1b_Ga=p,i=1\x1b\\"[..]
+            ]
+        );
     }
 
     #[test]

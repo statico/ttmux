@@ -25,7 +25,7 @@ use crate::action::{Action, Dir, ALL_ACTIONS};
 use crate::agent::{AgentState, Watcher};
 use crate::cmdline::{CmdLine, Outcome as CmdOutcome};
 use crate::config::{Bar, BorderStyle, Config};
-use crate::graphics::Image;
+use crate::graphics::{self, Image};
 use crate::input::{encode_key, encode_mouse, Keys, Resolution};
 use crate::layout::{Layout, Mode, PaneId, Preset, Rect};
 use crate::line_edit::LineEdit;
@@ -4376,13 +4376,10 @@ fn emacs_arrows(ev: KeyEvent) -> KeyEvent {
 }
 
 /// Fold freshly captured images into the standing set for a pane.
-///
-/// A new image at a cell supersedes the one already there. Without this an
-/// animating pane appends one image per pump for ever, and every stale one
-/// is re-emitted to the terminal on every frame.
 fn merge_images(standing: &mut Vec<Image>, new: Vec<Image>) {
-    standing.retain(|i| !new.iter().any(|n| n.row == i.row && n.col == i.col));
-    standing.extend(new);
+    for image in new {
+        graphics::hold(standing, image);
+    }
 }
 
 // ------------------------------------------------------------- tests
@@ -4566,6 +4563,39 @@ mod tests {
         // A different cell is a different placement, not a replacement.
         merge_images(&mut standing, vec![img(3, 5, 99)]);
         assert_eq!(standing.len(), 2);
+    }
+
+    #[test]
+    fn a_kitty_image_is_kept_with_the_placement_that_draws_it() {
+        let kitty = |row, keys: &str| Image {
+            row,
+            col: 0,
+            bytes: format!("\x1b_G{keys}\x1b\\").into_bytes(),
+        };
+        let held = |new: &[Image]| {
+            let mut standing = vec![];
+            // One pump at a time, as frames arrive.
+            for i in new {
+                merge_images(&mut standing, vec![i.clone()]);
+            }
+            standing
+        };
+        // Both images sent from one cell, then placed: one there, one below.
+        let (send1, send2) = (kitty(0, "a=t,i=1;AA"), kitty(0, "i=2;BB"));
+        let (place1, place2) = (kitty(0, "a=p,i=1"), kitty(5, "a=p,i=2"));
+        let all = [send1, send2.clone(), place1, place2.clone()];
+        assert_eq!(held(&all), all);
+        // A new image under the same id replaces the old one.
+        let again = kitty(3, "a=t,i=2;CC");
+        assert_eq!(
+            held(&[send2, again.clone(), place2.clone()]),
+            [again, place2]
+        );
+        // Images that nothing places do not pile up.
+        let many: Vec<Image> = (0..100)
+            .map(|n| kitty(0, &format!("a=t,i={n};AA")))
+            .collect();
+        assert!(held(&many).len() < 20);
     }
 
     #[test]

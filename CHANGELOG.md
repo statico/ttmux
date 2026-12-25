@@ -90,6 +90,8 @@
 - With no title row, a click on the first row of a tiled pane reaches the program.
 - A pane you were dragging when you changed tabs is no longer held when you come back.
 - `last-pane` works after a pane joins a tab.
+- A kitty image that is sent first and placed after is drawn. Before, the pane
+  stayed blank.
 
 ## 1.4.1 — 2026-12-23
 

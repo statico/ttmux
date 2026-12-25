@@ -33,6 +33,47 @@ pub struct Image {
     pub bytes: Vec<u8>,
 }
 
+/// Most kitty images held for a pane that sent them and has not placed them.
+/// The app sends all it holds to the terminal on every frame.
+const MAX_UNPLACED: usize = 8;
+
+/// The action of a kitty sequence, `t` when it names none, and the `i=` or
+/// `I=` key that says which image it is about.
+fn kitty_image(seq: &[u8]) -> Option<(u8, &[u8])> {
+    let keys = seq.strip_prefix(b"\x1b_G")?;
+    let end = keys.iter().position(|b| *b == b';' || *b == ESC);
+    let mut keys = keys[..end.unwrap_or(keys.len())].split(|b| *b == b',');
+    let action = keys.clone().find_map(|kv| kv.strip_prefix(b"a="));
+    let id = keys.find(|kv| kv.starts_with(b"i=") || kv.starts_with(b"I="))?;
+    Some((action.map_or(b't', |a| *a.first().unwrap_or(&b't')), id))
+}
+
+/// Add a sequence to those held for a pane, in place of what it supersedes.
+///
+/// One that draws supersedes the one drawn at its cell. Without this an
+/// animating pane adds one image per frame for ever. A kitty image that is
+/// only sent (`a=t`) draws nothing, and a placement (`a=p`) needs it, so it
+/// goes only when its id is sent again.
+pub fn hold(held: &mut Vec<Image>, new: Image) {
+    let sent = |i: &Image| matches!(kitty_image(&i.bytes), Some((b't', _)));
+    if sent(&new) {
+        held.retain(|i| !sent(i) || kitty_image(&i.bytes) != kitty_image(&new.bytes));
+        let placed = |i: &Image| {
+            let id = kitty_image(&i.bytes).map(|(_, id)| (b'p', id));
+            held.iter().any(|p| kitty_image(&p.bytes) == id)
+        };
+        let unplaced = |i: &&Image| sent(i) && !placed(i);
+        if held.iter().filter(unplaced).count() >= MAX_UNPLACED {
+            if let Some(oldest) = held.iter().position(|i| unplaced(&i)) {
+                held.remove(oldest);
+            }
+        }
+    } else {
+        held.retain(|i| sent(i) || (i.row, i.col) != (new.row, new.col));
+    }
+    held.push(new);
+}
+
 /// The answer to a kitty graphics query (`a=q`), or `None` when the sequence
 /// is not one.
 ///
