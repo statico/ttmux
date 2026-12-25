@@ -610,6 +610,28 @@ fn ctrl_backslash_reaches_the_pane_from_a_terminal_without_the_kitty_protocol() 
 }
 
 #[test]
+fn keys_typed_while_the_terminal_is_being_asked_reach_the_pane() {
+    let mut h = Harness::start(80, 24);
+    // Hold the answer back until the terminal is asked.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = vec![];
+    while !seen.windows(3).any(|w| w == b"\x1b[c") {
+        assert!(Instant::now() < deadline, "the terminal was never asked");
+        if let Ok(chunk) = h.rx.recv_timeout(Duration::from_millis(20)) {
+            h.parser.process(&chunk);
+            seen.extend(chunk);
+        }
+    }
+    // A slow link: the user types on, before and after the answer.
+    h.send(b"stty -isig; echo ty''ped");
+    h.send(b"\x1b]11;rgb:1a1a/1b1b/2626\x1b\\\x1b[?62;22c-ahead; cat -v\r");
+    h.wait_for("the typed line", |s| s.contains("typed-ahead"));
+    // The answer still says that this terminal has no kitty protocol.
+    h.send(b"<\x1c>\r");
+    h.wait_for("the control key", |s| s.contains("<^\\>"));
+}
+
+#[test]
 fn quitting_takes_the_shells_and_their_children_with_it() {
     // Quitting drops every `Pane` without going through `close_pane`, so this
     // is the one path where nothing explicitly kills the process group. A

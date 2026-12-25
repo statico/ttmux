@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use crossterm::cursor::{Hide, MoveTo, Show};
-use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
 use crossterm::terminal;
 use crossterm::{execute, queue};
 use ratatui::backend::{Backend, CrosstermBackend};
@@ -117,18 +117,18 @@ extern "C" fn on_signal(sig: i32) {
 /// Ask the terminal for its foreground and background (OSC 10 and 11), so a
 /// pane asking the same gets a true answer. Neovim picks light or dark from
 /// it. The second answer is true for a terminal known to lack the kitty
-/// keyboard protocol. DA1 goes last because every terminal answers it: its
-/// reply means the others are in or never coming, so nothing arrives late to
-/// be read as keys.
+/// keyboard protocol, and the third is what the user typed meanwhile. DA1 goes
+/// last because every terminal answers it: its reply means the others are in or
+/// never coming, so nothing arrives late to be read as keys.
 // ponytail: asked once per attach; a theme switched mid-session goes stale,
 // as it does in tmux.
-fn probe_terminal() -> (Option<(String, String)>, bool) {
+fn probe_terminal() -> (Option<(String, String)>, bool, Vec<KeyEvent>) {
     let mut out = io::stdout();
     let asked = out
         .write_all(b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[?u\x1b[c")
         .and_then(|()| out.flush());
     if asked.is_err() {
-        return (None, false);
+        return (None, false, vec![]);
     }
     let deadline = Instant::now() + Duration::from_millis(500);
     let mut got = Vec::new();
@@ -151,7 +151,45 @@ fn probe_terminal() -> (Option<(String, String)>, bool) {
         }
         got.extend_from_slice(&buf[..n as usize]);
     }
-    (parse_colours(&got), da1_answered(&got) && !has_kitty(&got))
+    let no_kitty = da1_answered(&got) && !has_kitty(&got);
+    (parse_colours(&got), no_kitty, typed(&got))
+}
+
+/// The keys among a terminal's replies, named as crossterm names them.
+// ponytail: plain keys only; an arrow or a paste in that half second is lost.
+fn typed(b: &[u8]) -> Vec<KeyEvent> {
+    let s = String::from_utf8_lossy(b);
+    let mut chars = s.chars();
+    let mut keys = vec![];
+    while let Some(c) = chars.next() {
+        let ctrl = |base: u8| {
+            let c = KeyCode::Char((c as u8 + base) as char);
+            KeyEvent::new(c, KeyModifiers::CONTROL)
+        };
+        keys.push(match c {
+            // A reply: OSC up to its BEL or ST, CSI up to its final byte.
+            '\x1b' => {
+                match chars.next() {
+                    Some(']') if chars.find(|c| matches!(c, '\x07' | '\x1b')) == Some('\x1b') => {
+                        chars.next();
+                    }
+                    Some('[') => {
+                        chars.find(|c| ('@'..='~').contains(c));
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            '\r' => KeyCode::Enter.into(),
+            '\t' => KeyCode::Tab.into(),
+            '\x7f' => KeyCode::Backspace.into(),
+            '\0' => ctrl(b' '),
+            '\x01'..='\x1a' => ctrl(b'a' - 1),
+            '\x1c'..='\x1f' => ctrl(b'4' - 0x1c),
+            c => KeyCode::Char(c).into(),
+        });
+    }
+    keys
 }
 
 /// Whether a `CSI ? flags u` reply is in there, with the flag `setup` pushed.
@@ -183,7 +221,10 @@ fn name_control_byte(ev: Event) -> Event {
 
 fn da1_answered(b: &[u8]) -> bool {
     let s = String::from_utf8_lossy(b);
-    s.rfind("\x1b[?").is_some_and(|i| s[i..].ends_with('c'))
+    s.split("\x1b[?").skip(1).any(|r| {
+        r.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';')
+            .starts_with('c')
+    })
 }
 
 /// The `rgb:` specs out of a terminal's OSC 10 and 11 replies, BEL or ST ended.
@@ -229,7 +270,7 @@ pub fn attach(session: &str, create: bool) -> Result<()> {
     let (cols, rows) = terminal::size().context("terminal size")?;
     setup(&cfg)?;
     let _guard = Guard;
-    let (colours, no_kitty) = probe_terminal();
+    let (colours, no_kitty, typed) = probe_terminal();
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore();
@@ -253,6 +294,11 @@ pub fn attach(session: &str, create: bool) -> Result<()> {
         },
     )?;
 
+    let named = move |ev| if no_kitty { name_control_byte(ev) } else { ev };
+    for key in typed {
+        proto::write_msg(&mut sock, &ClientMsg::Input(named(Event::Key(key))))?;
+    }
+
     // Local events go up on their own thread; this one only paints. The
     // thread dies with the process, which is why it is never joined.
     //
@@ -266,8 +312,7 @@ pub fn attach(session: &str, create: bool) -> Result<()> {
     thread::spawn(move || loop {
         match event::read() {
             Ok(ev) => {
-                let ev = if no_kitty { name_control_byte(ev) } else { ev };
-                if proto::write_msg(&mut up, &ClientMsg::Input(ev)).is_err() {
+                if proto::write_msg(&mut up, &ClientMsg::Input(named(ev))).is_err() {
                     return;
                 }
             }

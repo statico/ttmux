@@ -103,6 +103,8 @@
   lines to the scrollback.
 - An escape sequence (OSC) that never ends no longer uses memory without limit. One
   over 16 MB, such as a very large clipboard copy, is dropped.
+- Keys that you type while a client attaches reach the pane. Arrow keys and pastes
+  in that half second are still lost.
 
 ## 1.4.1 — 2026-12-23
 
