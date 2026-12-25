@@ -47,5 +47,7 @@ can fix what its panes run into. Changes from upstream:
   the `tabs` command does. `CSI I` and `CSI Z` move forward and back by them.
 - Text that wraps on a one-row screen, or a wide character on a
   one-column screen, no longer underflows and panics.
+- A row is marked as wrapped also when a wide character went to the next row
+  because one column was left, so a copy of the text joins the two.
 - Narrowing the screen through the middle of a wide character clears it,
   rather than leave half of one for a later edit to panic on.

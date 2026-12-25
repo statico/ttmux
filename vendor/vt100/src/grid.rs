@@ -276,7 +276,7 @@ impl Grid {
             );
             prev_pos = new_pos;
             prev_attrs = new_attrs;
-            wrapping = row.wrapped();
+            wrapping = row.wraps_when_drawn();
         }
 
         self.write_cursor_position_formatted(
@@ -316,8 +316,8 @@ impl Grid {
             );
             prev_pos = new_pos;
             prev_attrs = new_attrs;
-            wrapping = row.wrapped();
-            prev_wrapping = prev_row.wrapped();
+            wrapping = row.wraps_when_drawn();
+            prev_wrapping = prev_row.wraps_when_drawn();
         }
 
         self.write_cursor_position_formatted(

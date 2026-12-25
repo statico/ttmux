@@ -88,6 +88,15 @@ impl Row {
         self.wrapped
     }
 
+    /// Whether drawing this row leaves the cursor past its last column. Not
+    /// so when it wrapped with that column blank, for a wide character.
+    pub fn wraps_when_drawn(&self) -> bool {
+        self.wrapped
+            && self.cells.last().is_some_and(|cell| {
+                cell.has_contents() || cell.is_wide_continuation()
+            })
+    }
+
     pub fn clear_wide(&mut self, col: u16) {
         let cell = &self.cells[usize::from(col)];
         let other = if cell.is_wide() {

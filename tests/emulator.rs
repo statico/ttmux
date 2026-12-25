@@ -48,6 +48,22 @@ fn emoji_clusters_take_one_wide_cell() {
 }
 
 #[test]
+fn a_wide_character_with_one_column_left_wraps_the_row() {
+    // 1 + 9 * 2 columns, then one that is too narrow for the next.
+    let text = "a一二三四五六七八九十一";
+    let p = screen(text);
+    assert!(p.screen().row_wrapped(0));
+    assert_eq!(p.screen().contents(), text);
+    // A new server draws the screen of the old one again, here with a blank
+    // line inserted after the row.
+    let mut old = screen(text);
+    old.process(b"\x1b[L");
+    let new = screen(&String::from_utf8(old.screen().state_formatted()).unwrap());
+    assert_eq!(new.screen().cell(0, 19).unwrap().contents(), "");
+    assert_eq!(new.screen().cell(2, 0).unwrap().contents(), "十");
+}
+
+#[test]
 fn a_region_pinned_to_the_top_still_feeds_scrollback() {
     // Codex's shape: a footer held in row 5, history scrolling above it.
     let mut p = screen("\x1b[1;4r\x1b[4;1H");

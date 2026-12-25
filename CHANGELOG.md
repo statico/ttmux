@@ -183,6 +183,8 @@
   letter reach the program as the shifted character, such as `M->` in emacs.
 - In the same terminals, ctrl+^, ctrl+_ and ctrl+@ reach the program. Before, it
   got a plain `6`, `-` or `2`.
+- Copying a wrapped line of wide characters no longer adds a newline where one
+  column was left at the margin.
 
 ## 1.4.1 — 2026-12-23
 
