@@ -1296,6 +1296,326 @@ fn cwd_of(_pid: u32) -> Option<PathBuf> {
     None
 }
 
+// ----------------------------------------------------- handover
+
+/// A pty master that arrived over a socket rather than from `openpty`.
+///
+/// The pty itself does not care who holds its master: the shell's session and
+/// controlling terminal were fixed when it was spawned and are not affected
+/// by this end changing hands. All that matters is that *someone* holds the
+/// master at every instant, or the kernel hangs the shell up.
+#[derive(Debug)]
+struct AdoptedMaster {
+    fd: OwnedFd,
+}
+
+impl MasterPty for AdoptedMaster {
+    fn resize(&self, size: PtySize) -> anyhow::Result<()> {
+        let ws = libc::winsize {
+            ws_row: size.rows,
+            ws_col: size.cols,
+            ws_xpixel: size.pixel_width,
+            ws_ypixel: size.pixel_height,
+        };
+        if unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::TIOCSWINSZ, &ws) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+
+    fn get_size(&self) -> anyhow::Result<PtySize> {
+        let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+        if unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::TIOCGWINSZ, &mut ws) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(PtySize {
+            rows: ws.ws_row,
+            cols: ws.ws_col,
+            pixel_width: ws.ws_xpixel,
+            pixel_height: ws.ws_ypixel,
+        })
+    }
+
+    fn try_clone_reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
+        Ok(Box::new(std::fs::File::from(self.fd.try_clone()?)))
+    }
+
+    fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
+        Ok(Box::new(std::fs::File::from(self.fd.try_clone()?)))
+    }
+
+    fn process_group_leader(&self) -> Option<libc::pid_t> {
+        match unsafe { libc::tcgetpgrp(self.fd.as_raw_fd()) } {
+            -1 => None,
+            pg => Some(pg),
+        }
+    }
+
+    fn as_raw_fd(&self) -> Option<RawFd> {
+        Some(self.fd.as_raw_fd())
+    }
+
+    /// `Pane::kill` finds the pane's background jobs by it.
+    fn tty_name(&self) -> Option<PathBuf> {
+        pts_name(self.fd.as_raw_fd())
+    }
+}
+
+/// The path of the slave that belongs to a pty master. Not `ptsname`, which
+/// answers in a buffer every thread shares: what is on this tty gets killed.
+fn pts_name(master: RawFd) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    // The size TIOCPTYGNAME writes, and plenty for `/dev/pts/N`.
+    let mut buf = [0 as libc::c_char; 128];
+    #[cfg(target_os = "macos")]
+    let err = unsafe { libc::ioctl(master, libc::TIOCPTYGNAME.into(), buf.as_mut_ptr()) };
+    #[cfg(not(target_os = "macos"))]
+    let err = unsafe { libc::ptsname_r(master, buf.as_mut_ptr(), buf.len()) };
+    if err != 0 {
+        return None;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) };
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(name.to_bytes())))
+}
+
+/// A shell this process did not spawn, so `wait` is not available: it is
+/// watched with signal 0 instead, and its exit status is unknowable.
+#[derive(Debug, Clone)]
+struct AdoptedChild {
+    pid: libc::pid_t,
+    /// Once it is gone the pid must never be signalled again: the kernel is
+    /// free to hand that number to somebody else.
+    gone: Arc<AtomicBool>,
+}
+
+impl AdoptedChild {
+    fn alive(&self) -> bool {
+        if self.gone.load(Ordering::Relaxed) {
+            return false;
+        }
+        if unsafe { libc::kill(self.pid, 0) } == 0 {
+            return true;
+        }
+        // EPERM means alive but not ours; only ESRCH means gone.
+        let gone = std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone {
+            self.gone.store(true, Ordering::Relaxed);
+        }
+        !gone
+    }
+}
+
+impl ChildKiller for AdoptedChild {
+    fn kill(&mut self) -> std::io::Result<()> {
+        if self.alive() {
+            unsafe { libc::kill(self.pid, libc::SIGKILL) };
+        }
+        Ok(())
+    }
+
+    fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+        Box::new(self.clone())
+    }
+}
+
+impl Child for AdoptedChild {
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        // An adopted shell is reaped by launchd, not by us, so there is no
+        // status to collect: "it ended" is all this can ever say.
+        Ok((!self.alive()).then(|| ExitStatus::with_exit_code(0)))
+    }
+
+    fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        // Bounded: `alive` calls anything but ESRCH alive, so a pid that has
+        // been recycled by a process this user cannot signal would otherwise
+        // spin here for ever -- inside `Drop`, on the app thread.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while self.alive() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(ExitStatus::with_exit_code(0))
+    }
+
+    fn process_id(&self) -> Option<u32> {
+        // `None` once it is gone, which is what stops `Pane::kill` from
+        // signalling a recycled pid.
+        self.alive().then_some(self.pid as u32)
+    }
+}
+
+impl Pane {
+    /// Everything the new server needs to keep this pane: the pty master, and
+    /// escape codes that rebuild what is on it.
+    ///
+    /// Takes `&mut self` because draining what has arrived but not yet been
+    /// drawn is part of the picture -- the bytes are in this process's
+    /// channel, not in the kernel, and would otherwise be lost.
+    pub fn handover(&mut self) -> anyhow::Result<(u32, OwnedFd, Vec<u8>)> {
+        let pid = self
+            .child
+            .borrow()
+            .process_id()
+            .context("pane has no process")?;
+        let fd = self.master.as_raw_fd().context("pane has no pty")?;
+        // Duplicated before anything is closed, so the master is held by one
+        // process or the other without a gap. A gap would hang up the shell.
+        // Close-on-exec, or a widget command spawned before this process
+        // exits would inherit every pane's master.
+        let dup = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }
+            .try_clone_to_owned()
+            .context("dup pty")?;
+        // ponytail: the reader thread here keeps reading until this process
+        // exits, so output from this drain to that exit is lost, and a cut
+        // can land mid escape sequence. The window is the fd passing plus the
+        // new server's parse of the snapshot. Closing it means a shutdown
+        // channel per pane.
+        //
+        // Bounded, not `while self.pump()`: a pane running `yes` is never
+        // drained, and looping until it is would hang the app thread.
+        for _ in 0..8 {
+            if !self.pump() {
+                break;
+            }
+        }
+        Ok((pid, dup, self.replay()))
+    }
+
+    /// Escape codes that reproduce this pane: scrollback as plain lines, then
+    /// the live screen with its colours and modes.
+    ///
+    /// The scrollback loses its formatting on the way through, which is the
+    /// trade for it surviving at all: the alternative is a row-by-row dump of
+    /// ten thousand lines of attributes.
+    pub(crate) fn replay(&mut self) -> Vec<u8> {
+        let mut out: Vec<u8> = vec![];
+        let history = self.parser.screen().history();
+        for line in &history {
+            out.extend_from_slice(line.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+        if !history.is_empty() {
+            // Those lines land on the screen first and only scroll into the
+            // history as more arrive. The cursor is on the last row, so one
+            // newline fewer than a screenful pushes the last of them off.
+            out.extend(std::iter::repeat_n(b'\n', usize::from(self.rows) - 1));
+        }
+        // Kitty keyboard flags are a stack per screen: the primary's is
+        // pushed before any switch, the alternate's after it.
+        let kitty = self.parser.callbacks().kitty.clone();
+        for flags in &kitty[0] {
+            out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
+        }
+        // A pane in the alternate screen (vim, less, top) must be restored
+        // onto the alternate grid, or its next `?1049l` would restore a grid
+        // it never left and paint the shell's prompt into the leftovers.
+        //
+        // ponytail: what the primary grid *showed* underneath is lost, and
+        // so are the saved cursor and the charset; carrying them means
+        // dumping a second grid and more of vt100's private state.
+        let alt = self.parser.screen().alternate_screen();
+        if alt {
+            out.extend_from_slice(b"\x1b[?1049h");
+            for flags in &kitty[1] {
+                out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
+            }
+        }
+        // The live screen, not whatever is scrolled back to -- or frozen in
+        // copy mode -- right now.
+        let here = self.parser.screen().scrollback();
+        self.parser.screen_mut().set_scrollback(0);
+        out.extend_from_slice(&self.parser.screen().state_formatted());
+        // A pinned footer (apt's progress bar) is a scroll region. Set after
+        // the screen, whose row-to-row newlines would scroll inside it, and
+        // then put back the cursor that setting one homes.
+        let (top, bottom) = self.parser.screen().scroll_region();
+        if (top, bottom) != (0, self.rows - 1) {
+            let (row, col) = self.parser.screen().cursor_position();
+            out.extend_from_slice(
+                format!(
+                    "\x1b[{};{}r\x1b[{};{}H",
+                    top + 1,
+                    bottom + 1,
+                    row + 1,
+                    col + 1
+                )
+                .as_bytes(),
+            );
+        }
+        self.parser.screen_mut().set_scrollback(here);
+        // What the child negotiated about *input*, which the screen dump does
+        // not carry: a program already in one of these modes will never ask
+        // again.
+        let sink = self.parser.callbacks();
+        if sink.modify_other_keys != 0 {
+            out.extend_from_slice(format!("\x1b[>4;{}m", sink.modify_other_keys).as_bytes());
+        }
+        if sink.focus_events {
+            out.extend_from_slice(b"\x1b[?1004h");
+        }
+        if sink.theme_reports {
+            out.extend_from_slice(b"\x1b[?2031h");
+        }
+        if sink.cursor_shape != 0 {
+            out.extend_from_slice(format!("\x1b[{} q", sink.cursor_shape).as_bytes());
+        }
+        if !sink.title.is_empty() {
+            out.extend_from_slice(format!("\x1b]2;{}\x07", sink.title).as_bytes());
+        }
+        out
+    }
+
+    /// A pane whose program runs on another host. See [`crate::remote`].
+    pub fn remote(
+        id: PaneId,
+        np: crate::remote::NewPane,
+        scrollback: usize,
+    ) -> anyhow::Result<Pane> {
+        let (cols, rows) = (np.cols.max(1), np.rows.max(1));
+        let parser = vt100::Parser::new_with_callbacks(rows, cols, scrollback, Sink::default());
+        let remote = np.master.remote().clone();
+        let mut pane = Pane::assemble(
+            id,
+            remote.host.clone(),
+            parser,
+            Box::new(np.master),
+            Box::new(np.child),
+        )?;
+        pane.remote = Some(remote);
+        Ok(pane)
+    }
+
+    /// Rebuild a pane around a pty master handed over by another server.
+    pub fn adopt(
+        snap: &crate::migrate::PaneSnap,
+        fd: OwnedFd,
+        scrollback: usize,
+    ) -> anyhow::Result<Pane> {
+        if snap.pid <= 1 {
+            anyhow::bail!("pane {} arrived without a pid", snap.id);
+        }
+        let (cols, rows) = (snap.cols.max(1), snap.rows.max(1));
+        let mut parser = vt100::Parser::new_with_callbacks(rows, cols, scrollback, Sink::default());
+        parser.process(&snap.replay);
+        // The replay is this pane's own past, not new output: anything it
+        // emitted -- a title, a clipboard copy, a bell -- has already been
+        // acted on once.
+        parser.callbacks_mut().copies.clear();
+        parser.callbacks_mut().notices.clear();
+        parser.callbacks_mut().progress = None;
+        let child = AdoptedChild {
+            pid: snap.pid as libc::pid_t,
+            gone: Arc::new(AtomicBool::new(false)),
+        };
+        Pane::assemble(
+            snap.id,
+            snap.name.clone(),
+            parser,
+            Box::new(AdoptedMaster { fd }),
+            Box::new(child),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2083,325 +2403,5 @@ mod tests {
             String::from_utf8_lossy(&p.callbacks().replies),
             "\x1b]11;rgb:0000/0000/0000\x07\x1b]52;c;aGk=\x1b\\"
         );
-    }
-}
-
-// ----------------------------------------------------- handover
-
-/// A pty master that arrived over a socket rather than from `openpty`.
-///
-/// The pty itself does not care who holds its master: the shell's session and
-/// controlling terminal were fixed when it was spawned and are not affected
-/// by this end changing hands. All that matters is that *someone* holds the
-/// master at every instant, or the kernel hangs the shell up.
-#[derive(Debug)]
-struct AdoptedMaster {
-    fd: OwnedFd,
-}
-
-impl MasterPty for AdoptedMaster {
-    fn resize(&self, size: PtySize) -> anyhow::Result<()> {
-        let ws = libc::winsize {
-            ws_row: size.rows,
-            ws_col: size.cols,
-            ws_xpixel: size.pixel_width,
-            ws_ypixel: size.pixel_height,
-        };
-        if unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::TIOCSWINSZ, &ws) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        Ok(())
-    }
-
-    fn get_size(&self) -> anyhow::Result<PtySize> {
-        let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
-        if unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::TIOCGWINSZ, &mut ws) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        Ok(PtySize {
-            rows: ws.ws_row,
-            cols: ws.ws_col,
-            pixel_width: ws.ws_xpixel,
-            pixel_height: ws.ws_ypixel,
-        })
-    }
-
-    fn try_clone_reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
-        Ok(Box::new(std::fs::File::from(self.fd.try_clone()?)))
-    }
-
-    fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
-        Ok(Box::new(std::fs::File::from(self.fd.try_clone()?)))
-    }
-
-    fn process_group_leader(&self) -> Option<libc::pid_t> {
-        match unsafe { libc::tcgetpgrp(self.fd.as_raw_fd()) } {
-            -1 => None,
-            pg => Some(pg),
-        }
-    }
-
-    fn as_raw_fd(&self) -> Option<RawFd> {
-        Some(self.fd.as_raw_fd())
-    }
-
-    /// `Pane::kill` finds the pane's background jobs by it.
-    fn tty_name(&self) -> Option<PathBuf> {
-        pts_name(self.fd.as_raw_fd())
-    }
-}
-
-/// The path of the slave that belongs to a pty master. Not `ptsname`, which
-/// answers in a buffer every thread shares: what is on this tty gets killed.
-fn pts_name(master: RawFd) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    // The size TIOCPTYGNAME writes, and plenty for `/dev/pts/N`.
-    let mut buf = [0 as libc::c_char; 128];
-    #[cfg(target_os = "macos")]
-    let err = unsafe { libc::ioctl(master, libc::TIOCPTYGNAME.into(), buf.as_mut_ptr()) };
-    #[cfg(not(target_os = "macos"))]
-    let err = unsafe { libc::ptsname_r(master, buf.as_mut_ptr(), buf.len()) };
-    if err != 0 {
-        return None;
-    }
-    let name = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) };
-    Some(PathBuf::from(std::ffi::OsStr::from_bytes(name.to_bytes())))
-}
-
-/// A shell this process did not spawn, so `wait` is not available: it is
-/// watched with signal 0 instead, and its exit status is unknowable.
-#[derive(Debug, Clone)]
-struct AdoptedChild {
-    pid: libc::pid_t,
-    /// Once it is gone the pid must never be signalled again: the kernel is
-    /// free to hand that number to somebody else.
-    gone: Arc<AtomicBool>,
-}
-
-impl AdoptedChild {
-    fn alive(&self) -> bool {
-        if self.gone.load(Ordering::Relaxed) {
-            return false;
-        }
-        if unsafe { libc::kill(self.pid, 0) } == 0 {
-            return true;
-        }
-        // EPERM means alive but not ours; only ESRCH means gone.
-        let gone = std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-        if gone {
-            self.gone.store(true, Ordering::Relaxed);
-        }
-        !gone
-    }
-}
-
-impl ChildKiller for AdoptedChild {
-    fn kill(&mut self) -> std::io::Result<()> {
-        if self.alive() {
-            unsafe { libc::kill(self.pid, libc::SIGKILL) };
-        }
-        Ok(())
-    }
-
-    fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
-        Box::new(self.clone())
-    }
-}
-
-impl Child for AdoptedChild {
-    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        // An adopted shell is reaped by launchd, not by us, so there is no
-        // status to collect: "it ended" is all this can ever say.
-        Ok((!self.alive()).then(|| ExitStatus::with_exit_code(0)))
-    }
-
-    fn wait(&mut self) -> std::io::Result<ExitStatus> {
-        // Bounded: `alive` calls anything but ESRCH alive, so a pid that has
-        // been recycled by a process this user cannot signal would otherwise
-        // spin here for ever -- inside `Drop`, on the app thread.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while self.alive() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Ok(ExitStatus::with_exit_code(0))
-    }
-
-    fn process_id(&self) -> Option<u32> {
-        // `None` once it is gone, which is what stops `Pane::kill` from
-        // signalling a recycled pid.
-        self.alive().then_some(self.pid as u32)
-    }
-}
-
-impl Pane {
-    /// Everything the new server needs to keep this pane: the pty master, and
-    /// escape codes that rebuild what is on it.
-    ///
-    /// Takes `&mut self` because draining what has arrived but not yet been
-    /// drawn is part of the picture -- the bytes are in this process's
-    /// channel, not in the kernel, and would otherwise be lost.
-    pub fn handover(&mut self) -> anyhow::Result<(u32, OwnedFd, Vec<u8>)> {
-        let pid = self
-            .child
-            .borrow()
-            .process_id()
-            .context("pane has no process")?;
-        let fd = self.master.as_raw_fd().context("pane has no pty")?;
-        // Duplicated before anything is closed, so the master is held by one
-        // process or the other without a gap. A gap would hang up the shell.
-        // Close-on-exec, or a widget command spawned before this process
-        // exits would inherit every pane's master.
-        let dup = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }
-            .try_clone_to_owned()
-            .context("dup pty")?;
-        // ponytail: the reader thread here keeps reading until this process
-        // exits, so output from this drain to that exit is lost, and a cut
-        // can land mid escape sequence. The window is the fd passing plus the
-        // new server's parse of the snapshot. Closing it means a shutdown
-        // channel per pane.
-        //
-        // Bounded, not `while self.pump()`: a pane running `yes` is never
-        // drained, and looping until it is would hang the app thread.
-        for _ in 0..8 {
-            if !self.pump() {
-                break;
-            }
-        }
-        Ok((pid, dup, self.replay()))
-    }
-
-    /// Escape codes that reproduce this pane: scrollback as plain lines, then
-    /// the live screen with its colours and modes.
-    ///
-    /// The scrollback loses its formatting on the way through, which is the
-    /// trade for it surviving at all: the alternative is a row-by-row dump of
-    /// ten thousand lines of attributes.
-    pub(crate) fn replay(&mut self) -> Vec<u8> {
-        let mut out: Vec<u8> = vec![];
-        let history = self.parser.screen().history();
-        for line in &history {
-            out.extend_from_slice(line.as_bytes());
-            out.extend_from_slice(b"\r\n");
-        }
-        if !history.is_empty() {
-            // Those lines land on the screen first and only scroll into the
-            // history as more arrive. The cursor is on the last row, so one
-            // newline fewer than a screenful pushes the last of them off.
-            out.extend(std::iter::repeat_n(b'\n', usize::from(self.rows) - 1));
-        }
-        // Kitty keyboard flags are a stack per screen: the primary's is
-        // pushed before any switch, the alternate's after it.
-        let kitty = self.parser.callbacks().kitty.clone();
-        for flags in &kitty[0] {
-            out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
-        }
-        // A pane in the alternate screen (vim, less, top) must be restored
-        // onto the alternate grid, or its next `?1049l` would restore a grid
-        // it never left and paint the shell's prompt into the leftovers.
-        //
-        // ponytail: what the primary grid *showed* underneath is lost, and
-        // so are the saved cursor and the charset; carrying them means
-        // dumping a second grid and more of vt100's private state.
-        let alt = self.parser.screen().alternate_screen();
-        if alt {
-            out.extend_from_slice(b"\x1b[?1049h");
-            for flags in &kitty[1] {
-                out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
-            }
-        }
-        // The live screen, not whatever is scrolled back to -- or frozen in
-        // copy mode -- right now.
-        let here = self.parser.screen().scrollback();
-        self.parser.screen_mut().set_scrollback(0);
-        out.extend_from_slice(&self.parser.screen().state_formatted());
-        // A pinned footer (apt's progress bar) is a scroll region. Set after
-        // the screen, whose row-to-row newlines would scroll inside it, and
-        // then put back the cursor that setting one homes.
-        let (top, bottom) = self.parser.screen().scroll_region();
-        if (top, bottom) != (0, self.rows - 1) {
-            let (row, col) = self.parser.screen().cursor_position();
-            out.extend_from_slice(
-                format!(
-                    "\x1b[{};{}r\x1b[{};{}H",
-                    top + 1,
-                    bottom + 1,
-                    row + 1,
-                    col + 1
-                )
-                .as_bytes(),
-            );
-        }
-        self.parser.screen_mut().set_scrollback(here);
-        // What the child negotiated about *input*, which the screen dump does
-        // not carry: a program already in one of these modes will never ask
-        // again.
-        let sink = self.parser.callbacks();
-        if sink.modify_other_keys != 0 {
-            out.extend_from_slice(format!("\x1b[>4;{}m", sink.modify_other_keys).as_bytes());
-        }
-        if sink.focus_events {
-            out.extend_from_slice(b"\x1b[?1004h");
-        }
-        if sink.theme_reports {
-            out.extend_from_slice(b"\x1b[?2031h");
-        }
-        if sink.cursor_shape != 0 {
-            out.extend_from_slice(format!("\x1b[{} q", sink.cursor_shape).as_bytes());
-        }
-        if !sink.title.is_empty() {
-            out.extend_from_slice(format!("\x1b]2;{}\x07", sink.title).as_bytes());
-        }
-        out
-    }
-
-    /// A pane whose program runs on another host. See [`crate::remote`].
-    pub fn remote(
-        id: PaneId,
-        np: crate::remote::NewPane,
-        scrollback: usize,
-    ) -> anyhow::Result<Pane> {
-        let (cols, rows) = (np.cols.max(1), np.rows.max(1));
-        let parser = vt100::Parser::new_with_callbacks(rows, cols, scrollback, Sink::default());
-        let remote = np.master.remote().clone();
-        let mut pane = Pane::assemble(
-            id,
-            remote.host.clone(),
-            parser,
-            Box::new(np.master),
-            Box::new(np.child),
-        )?;
-        pane.remote = Some(remote);
-        Ok(pane)
-    }
-
-    /// Rebuild a pane around a pty master handed over by another server.
-    pub fn adopt(
-        snap: &crate::migrate::PaneSnap,
-        fd: OwnedFd,
-        scrollback: usize,
-    ) -> anyhow::Result<Pane> {
-        if snap.pid <= 1 {
-            anyhow::bail!("pane {} arrived without a pid", snap.id);
-        }
-        let (cols, rows) = (snap.cols.max(1), snap.rows.max(1));
-        let mut parser = vt100::Parser::new_with_callbacks(rows, cols, scrollback, Sink::default());
-        parser.process(&snap.replay);
-        // The replay is this pane's own past, not new output: anything it
-        // emitted -- a title, a clipboard copy, a bell -- has already been
-        // acted on once.
-        parser.callbacks_mut().copies.clear();
-        parser.callbacks_mut().notices.clear();
-        parser.callbacks_mut().progress = None;
-        let child = AdoptedChild {
-            pid: snap.pid as libc::pid_t,
-            gone: Arc::new(AtomicBool::new(false)),
-        };
-        Pane::assemble(
-            snap.id,
-            snap.name.clone(),
-            parser,
-            Box::new(AdoptedMaster { fd }),
-            Box::new(child),
-        )
     }
 }
