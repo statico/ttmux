@@ -1290,6 +1290,16 @@ mod tests {
     }
 
     #[test]
+    fn a_title_keeps_its_semicolons() {
+        // What a shell that titles the pane after its command line sends.
+        let mut p = pane("printf '\\033]0;make; make test\\007'", 40, 10);
+        assert!(pump_until(&mut p, |p| p.title() != "sh"), "title dropped");
+        assert_eq!(p.title(), "make; make test");
+        let mut p = pane("printf '\\033]2;a;b;;c\\033\\\\'", 40, 10);
+        assert!(pump_until(&mut p, |p| p.title() == "a;b;;c"));
+    }
+
+    #[test]
     fn a_pane_advertises_truecolor() {
         let mut cfg = Config::default();
         cfg.general.shell = "/bin/sh".into();
