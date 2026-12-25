@@ -157,6 +157,8 @@
   `日本.md`.
 - The first pane of a new session starts in the directory where you ran `ttmux`,
   as in tmux, and not in your home directory.
+- Messages show with the default status bar. Before, the text of `display-message`
+  and errors from the `:` line showed only if you had added the `message` widget.
 
 ## 1.4.1 — 2026-12-23
 

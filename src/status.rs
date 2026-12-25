@@ -114,7 +114,15 @@ pub fn draw(
     let w = rect.w as usize;
     let sep = || Span::new(cfg.separator.clone(), base);
     let group = |names: &[String]| join(chunks(names, cfg, ctx, base), &sep);
-    let mut left = group(&bar.left);
+    // With no `message` widget in either row, a message takes the left of the
+    // footer while it lasts, or of the header if that is the only row.
+    let on = [&cfg.footer, &cfg.header].into_iter().filter(|b| b.enabled);
+    let host = on.clone().next() == Some(bar);
+    let groups = on.flat_map(|b| [&b.left, &b.center, &b.right]);
+    let mut left = match ctx.message {
+        Some(_) if host && !groups.flatten().any(|w| w == "message") => group(&["message".into()]),
+        _ => group(&bar.left),
+    };
     let mut center_chunks = chunks(&bar.center, cfg, ctx, base);
     let right = group(&bar.right);
 
