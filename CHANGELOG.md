@@ -60,6 +60,8 @@
   remote host.
 - Swapping a zoomed pane keeps that pane zoomed. Before, the screen showed the
   other pane while your typing went to the first.
+- `last-window` also goes back after `break-pane`, `join-pane`, `next-alert`, and
+  a pane dropped on the status bar.
 
 ## 1.4.1 — 2026-12-23
 

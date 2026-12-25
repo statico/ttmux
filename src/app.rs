@@ -2013,10 +2013,14 @@ impl App {
         if !self.tabs[to].layout.insert(id, Some(near), Some(dir)) {
             bail!("no room in window {}", to + 1);
         }
+        let tabs = self.tabs.len();
         self.detach_pane(from, id);
         // `detach_pane` can close the tab it emptied, which shifts every
         // index after it, so the destination is found again by its contents.
         let to = self.tab_of(id)?;
+        if self.tab != to && self.tabs.len() == tabs {
+            self.last_tab = Some(self.tab);
+        }
         // Follow the pane, the way tmux's join-pane selects the destination.
         // `close_tab_at` may also have moved `self.tab` off the source.
         self.tab = to;
@@ -2047,6 +2051,7 @@ impl App {
             renamed: false,
         });
         self.detach_pane(from, id);
+        self.last_tab = Some(self.tab);
         // `detach_pane` can close the tab it emptied, which shifts every
         // index after it, so the new tab is found by its contents.
         self.tab = self
@@ -2054,7 +2059,6 @@ impl App {
             .iter()
             .position(|t| t.layout.ids() == [id])
             .unwrap_or(self.tabs.len() - 1);
-        self.last_tab = None;
         self.relayout();
         Ok(())
     }
@@ -2368,7 +2372,7 @@ impl App {
             CommandLine => self.overlay = Overlay::Command(CmdLine::new(self.cmd_history.clone())),
             NextAlert => match self.next_alert() {
                 Some((tab, id)) => {
-                    self.tab = tab;
+                    self.select_tab(tab);
                     self.set_focus(id);
                     self.relayout();
                 }
@@ -2986,6 +2990,8 @@ impl App {
                 let t = self.tabs.remove(self.tab);
                 self.tabs.insert(i, t);
                 self.tab = i;
+                // The tabs from `i` on have moved up one.
+                self.last_tab = self.last_tab.map(|l| l + usize::from(l >= i));
                 Ok(())
             }
         }
@@ -5475,6 +5481,47 @@ mod tests {
         assert!(!a.tabs[0].layout.dragging());
         assert_eq!(a.tabs[0].layout.ids().len(), 2);
         assert_eq!((a.tab, a.focus()), (0, id));
+    }
+
+    #[test]
+    fn last_tab_goes_back_after_every_way_to_change_tabs() {
+        // Tab 1 has two panes and tab 2 one, with tab 2 the last one used.
+        let start = || {
+            let mut a = app();
+            a.dispatch(Action::Split(Dir::Right)).unwrap();
+            a.dispatch(Action::NewTab).unwrap();
+            a.select_tab(0);
+            a
+        };
+        for line in [
+            "new-window",
+            "break-pane",
+            "join-pane -s %1 -t 2",
+            "run next-alert",
+        ] {
+            let mut a = start();
+            a.slots.get_mut(&3).unwrap().state = AgentState::Attention;
+            run(&mut a, line).unwrap();
+            assert_ne!(a.tab, 0, "{line} did not change tabs");
+            a.dispatch(Action::LastTab).unwrap();
+            assert_eq!(a.tab, 0, "last-tab after {line}");
+        }
+
+        // One made in the background is not a visit.
+        let mut a = start();
+        run(&mut a, "new-window -d").unwrap();
+        a.dispatch(Action::LastTab).unwrap();
+        assert_eq!(a.tab, 1);
+    }
+
+    #[test]
+    fn last_tab_goes_back_after_a_pane_is_dropped_between_tabs() {
+        let (mut a, _, _) = app_holding_a_pane();
+        let (_, row, r) = a.tab_hits[0].clone();
+        mouse_at(&mut a, RELEASE, r.start, row);
+        assert_eq!((a.tab, tab_names(&a)[1]), (0, "aa"));
+        a.dispatch(Action::LastTab).unwrap();
+        assert_eq!(tab_names(&a)[a.tab], "aa");
     }
 
     #[test]
