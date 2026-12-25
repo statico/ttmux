@@ -956,7 +956,6 @@ impl App {
         let id = self.next_id;
         self.next_id += 1;
         let t = self.tab_mut();
-        t.layout.set_zoom(None);
         if !t.layout.insert(id, Some(near), dir) {
             self.note("no room to split");
             return Ok(None);
@@ -969,6 +968,9 @@ impl App {
             return Err(e);
         }
         let t = self.tab_mut();
+        // Only now that there is a pane to show: a refused split must leave
+        // the zoom, or the pane is drawn small with its program still large.
+        t.layout.set_zoom(None);
         t.last = Some(t.focus);
         t.focus = id;
         self.sync_sizes();
@@ -5035,6 +5037,19 @@ mod tests {
         a.tab_mut().layout.set_zoom(Some(first));
         a.set_focus(first);
         assert_eq!(a.tabs[0].layout.zoomed, Some(first));
+    }
+
+    #[test]
+    fn a_split_refused_while_zoomed_leaves_the_pane_the_size_it_is_drawn() {
+        let mut a = app();
+        while a.split(Dir::Down, None).unwrap().is_some() {}
+        let id = a.focus();
+        a.dispatch(Action::ToggleZoom).unwrap();
+        a.dispatch(Action::Split(Dir::Down)).unwrap();
+        let drawn = a.inner(id, a.tabs[0].layout.rect_of(id).unwrap());
+        let pane = &a.slots[&id].pane;
+        assert_eq!((pane.cols, pane.rows), (drawn.w, drawn.h));
+        assert_eq!(a.tabs[0].layout.zoomed, Some(id), "nothing was split");
     }
 
     #[test]
