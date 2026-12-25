@@ -1575,6 +1575,8 @@ fn key_word(word: &str) -> Vec<KeyEvent> {
         // A single character parses as a chord too, and as a name it would
         // lose its case: "A" must stay a capital A.
         Ok(c) if c.mods.is_empty() && word.chars().count() == 1 => chars(word),
+        // A key with no bytes to send would lose the word.
+        Ok(c) if matches!(c.code, KeyCode::F(n) if !(1..=20).contains(&n)) => chars(word),
         Ok(c) => vec![KeyEvent::new(c.code, c.mods)],
         Err(_) => chars(word),
     }
@@ -2021,6 +2023,17 @@ mod tests {
         );
         // Windows count from 1, so 0 is a mistake rather than a name.
         assert!(fails("kill-window -t 0"));
+    }
+
+    #[test]
+    fn a_word_that_only_looks_like_a_function_key_is_typed() {
+        for word in ["F0", "f42", "f100"] {
+            assert_eq!(key_word(word), chars(word), "{word}");
+        }
+        assert_eq!(
+            key_word("F20"),
+            [KeyEvent::new(KeyCode::F(20), KeyModifiers::NONE)]
+        );
     }
 
     #[test]
