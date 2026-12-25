@@ -97,12 +97,31 @@ pub fn command_for(cfg: &Open, path: &Path) -> String {
         .map(|(_, c)| c)
         .or(cfg.commands.get(DEFAULT))
         .map_or(FALLBACK, |c| c.as_str());
-    let q = quote(&path.to_string_lossy());
-    if template.contains("{}") {
-        template.replace("{}", &q)
-    } else {
-        format!("{template} {q}")
+    let path = path.to_string_lossy();
+    let q = quote(&path);
+    // Quotes right around `{}` would undo ours, and let a file name run
+    // commands.
+    let template = template.replace("\"{}\"", "{}").replace("'{}'", "{}");
+    if !template.contains("{}") {
+        return format!("{template} {q}");
     }
+    // Deeper in a quoted string no quoting of ours is sure to hold. A plain
+    // path needs none there, and any other opens in `less`.
+    // ponytail: counts quotes, so an odd apostrophe means `less` too often.
+    let even = |c: char, i: usize| template[..i].matches(c).count() % 2 == 0;
+    if template
+        .match_indices("{}")
+        .all(|(i, _)| even('"', i) && even('\'', i))
+    {
+        return template.replace("{}", &q);
+    }
+    if path
+        .chars()
+        .all(|c| c.is_alphanumeric() || "/._-+@%,:=".contains(c))
+    {
+        return template.replace("{}", &path);
+    }
+    FALLBACK.replace("{}", &q)
 }
 
 /// `'…'` for `sh`. The path came from a pane's output, so it is untrusted.
@@ -164,6 +183,39 @@ mod tests {
             command_for(&none, Path::new("/d/it's.txt")),
             r"less -+F '/d/it'\''s.txt'"
         );
+    }
+
+    #[test]
+    fn a_path_cannot_run_a_command_whatever_quotes_the_template_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = dir.path().join("ran");
+        for name in [
+            "$(touch ran)",
+            "`touch ran`",
+            "'; touch ran; '",
+            "\"; touch ran; \"",
+        ] {
+            let path = Path::new("/d").join(format!("a b{name}.md"));
+            for template in ["\"{}\"", "'{}'", "{}", "\"--file={}\"", "\"$(echo {})\""] {
+                let cfg = Open {
+                    commands: [(".md".to_string(), format!("printf %s {template}"))].into(),
+                    ..Default::default()
+                };
+                let command = command_for(&cfg, &path);
+                let out = std::process::Command::new("sh")
+                    .args(["-c", &command])
+                    .env("LESS", "")
+                    .stdin(std::process::Stdio::null())
+                    .current_dir(dir.path())
+                    .output()
+                    .unwrap();
+                assert!(!ran.exists(), "{command}");
+                if template.len() < 5 {
+                    let shown = String::from_utf8_lossy(&out.stdout);
+                    assert_eq!(shown, path.to_string_lossy(), "{command}");
+                }
+            }
+        }
     }
 
     #[test]

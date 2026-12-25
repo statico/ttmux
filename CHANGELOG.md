@@ -64,6 +64,9 @@
   a pane dropped on the status bar.
 - With `appearance.gap` set, you can grab a pane by its title and a floating pane
   by its corner again.
+- **Security:** a file name can no longer run a command when you open the file
+  from a pane. This needed quotes around the `{}` in `[open.commands]`, as in
+  `vim "{}"`. The built-in commands were not affected.
 
 ## 1.4.1 — 2026-12-23
 
