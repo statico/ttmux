@@ -55,6 +55,14 @@ fn kitty_image(seq: &[u8]) -> Option<(u8, &[u8])> {
 /// only sent (`a=t`) draws nothing, and a placement (`a=p`) needs it, so it
 /// goes only when its id is sent again.
 pub fn hold(held: &mut Vec<Image>, new: Image) {
+    // The rest of an animation: frames (`a=f`), and what runs and composes
+    // them (`a=a`, `a=c`). Taken for an image, each would supersede the one
+    // it belongs to, and nothing would show.
+    // ponytail: the first frame stands still. Playing it needs a terminal
+    // that is not sent the whole image again on every frame.
+    if let Some((b'f' | b'a' | b'c', _)) = kitty_image(&new.bytes) {
+        return;
+    }
     let sent = |i: &Image| matches!(kitty_image(&i.bytes), Some((b't', _)));
     if sent(&new) {
         held.retain(|i| !sent(i) || kitty_image(&i.bytes) != kitty_image(&new.bytes));

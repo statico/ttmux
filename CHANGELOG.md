@@ -92,6 +92,7 @@
 - `last-pane` works after a pane joins a tab.
 - A kitty image that is sent first and placed after is drawn. Before, the pane
   stayed blank.
+- An animated kitty image shows its first frame. Before, it showed nothing.
 
 ## 1.4.1 — 2026-12-23
 

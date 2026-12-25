@@ -1462,6 +1462,22 @@ mod tests {
     }
 
     #[test]
+    fn an_animated_kitty_image_shows_its_first_frame() {
+        // As `kitten icat` sends a GIF: the image, more frames, then "run".
+        let mut p = pane(
+            "printf '\\033_Ga=T,i=1;AA\\033\\\\\\033_Ga=f,i=1;BB\\033\\\\\\033_Ga=a,i=1,s=3\\033\\\\done'",
+            40,
+            10,
+        );
+        assert!(pump_until(&mut p, |p| p
+            .screen()
+            .contents()
+            .contains("done")));
+        let imgs: Vec<_> = p.take_images().into_iter().map(|i| i.bytes).collect();
+        assert_eq!(imgs, [b"\x1b_Ga=T,i=1;AA\x1b\\"]);
+    }
+
+    #[test]
     fn hvp_moves_the_cursor_the_way_cup_does() {
         // Upstream vt100 implements only CUP and drops HVP, so mpv's
         // `--vo=tct` frames, which move with `f`, paint as one wrapping stream.
