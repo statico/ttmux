@@ -226,6 +226,10 @@ pub struct Layout {
     explicit: Vec<PaneId>,
     /// Z order of free-drawn panes, back to front.
     z: Vec<PaneId>,
+    /// `appearance.gap`: how far inside its rect a pane's border is drawn,
+    /// which is where the pointer looks for it.
+    #[serde(skip)]
+    pub gap: u16,
     /// A drag in progress belongs to the pointer, not to the session, so a
     /// handover drops it rather than carrying half a gesture across.
     #[serde(skip)]
@@ -245,6 +249,7 @@ impl Layout {
             desired: HashMap::new(),
             explicit: Vec::new(),
             z: Vec::new(),
+            gap: 0,
             drag: None,
         }
     }
@@ -697,8 +702,10 @@ impl Layout {
             if !r.contains(x, y) {
                 continue;
             }
-            let (left, right) = (x == r.x, x + 1 == r.right());
-            let (top, bottom) = (y == r.y, y + 1 == r.bottom());
+            // The border, or the gap outside it.
+            let r = r.shrink(self.gap);
+            let (left, right) = (x <= r.x, x + 1 >= r.right());
+            let (top, bottom) = (y <= r.y, y + 1 >= r.bottom());
             // The top row is the title bar, so it moves — except at the two
             // corners, where resizing wins.
             let kind = if left || right || bottom {
@@ -717,6 +724,7 @@ impl Layout {
         }
         if self.mode == Mode::Tiling {
             if let Some((id, _)) = self.tiled_geometry().into_iter().find(|(_, r)| {
+                let r = r.shrink(self.gap);
                 y == r.y && x > r.x && x < r.right().saturating_sub(1).min(r.x + 1 + GRAB)
             }) {
                 return Some((id, DragKind::Grab));

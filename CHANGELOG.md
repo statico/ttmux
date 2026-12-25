@@ -62,6 +62,8 @@
   other pane while your typing went to the first.
 - `last-window` also goes back after `break-pane`, `join-pane`, `next-alert`, and
   a pane dropped on the status bar.
+- With `appearance.gap` set, you can grab a pane by its title and a floating pane
+  by its corner again.
 
 ## 1.4.1 — 2026-12-23
 

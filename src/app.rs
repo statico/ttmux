@@ -3047,6 +3047,7 @@ impl App {
                     self.set_focus(id);
                     self.tab_mut().layout.raise(id);
                 }
+                self.tab_mut().layout.gap = self.cfg.appearance.gap;
                 if self.tabs[self.tab].layout.drag_start(x, y) {
                     self.sync_sizes();
                 } else if let Some(at) = self.copy_point(x, y, false) {
@@ -4826,6 +4827,36 @@ mod tests {
                 .unwrap(),
             "the prefix shows in the status bar"
         );
+    }
+
+    #[test]
+    fn a_gap_leaves_the_title_where_the_mouse_can_grab_it() {
+        let press = MouseEventKind::Down(MouseButton::Left);
+        for gap in [0, 1, 2] {
+            let mut a = app();
+            a.cfg.appearance.gap = gap;
+            a.dispatch(Action::Split(Dir::Right)).unwrap();
+            let id = a.focus();
+            // The title is on the border, and the border is inside the gap.
+            let title = |a: &App| a.frame(id, a.tabs[0].layout.rect_of(id).unwrap()).0;
+            let r = title(&a);
+            mouse_at(&mut a, press, r.x + 3, r.y);
+            assert!(a.tabs[0].layout.dragged_pane().is_some(), "tile, gap {gap}");
+            mouse_at(&mut a, RELEASE, r.x + 3, r.y);
+
+            a.dispatch(Action::ToggleFloat).unwrap();
+            let r = title(&a);
+            mouse_at(&mut a, press, r.x + 3, r.y);
+            assert!(
+                a.tabs[0].layout.dragged_pane().is_some(),
+                "float, gap {gap}"
+            );
+            mouse_at(&mut a, RELEASE, r.x + 3, r.y);
+
+            // And its corner resizes it.
+            mouse_at(&mut a, press, r.right() - 1, r.bottom() - 1);
+            assert!(a.tabs[0].layout.dragging(), "corner, gap {gap}");
+        }
     }
 
     #[test]
