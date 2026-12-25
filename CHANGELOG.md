@@ -46,6 +46,8 @@
   terminal is one row high.
 - A paste goes to the command line, prompt or list that is open. Before, it was
   typed into the pane underneath, where a newline would run it.
+- When the tabs do not fit in the middle of the status bar, they scroll to show
+  the active one. Before, all of them disappeared.
 
 ## 1.4.1 — 2026-12-23
 

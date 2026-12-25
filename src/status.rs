@@ -118,15 +118,26 @@ pub fn draw(
     let mut center_chunks = chunks(&bar.center, cfg, ctx, base);
     let right = group(&bar.right);
 
-    // Too wide? Drop centre widgets first, then truncate the left group.
+    // Too wide? Drop centre widgets first, all but the tabs, then scroll and
+    // cut those to the room there is, then truncate the left group.
     let rw = spans_width(&right);
+    let active = ctx.tabs.iter().position(|(_, a)| *a);
+    let room = w.saturating_sub(spans_width(&left) + rw);
     let mut center = join(center_chunks.clone(), &sep);
-    while spans_width(&left) + spans_width(&center) + rw > w && !center_chunks.is_empty() {
-        center_chunks.pop();
+    while spans_width(&center) > room {
+        let no_tab = |c: &Vec<Span>| c.iter().all(|s| s.tab.is_none());
+        let Some(i) = center_chunks.iter().rposition(no_tab) else {
+            if let Some(active) = active {
+                scroll_tabs(&mut center, active, room);
+            }
+            center = truncate(center, room);
+            break;
+        };
+        center_chunks.remove(i);
         center = join(center_chunks.clone(), &sep);
     }
     let lw_budget = w.saturating_sub(rw);
-    if let Some(active) = ctx.tabs.iter().position(|(_, a)| *a) {
+    if let Some(active) = active {
         scroll_tabs(&mut left, active, lw_budget);
     }
     if spans_width(&left) > lw_budget {
@@ -1134,6 +1145,32 @@ mod tests {
             .map(|x| buf.cell((x, 0)).unwrap().symbol())
             .collect();
         assert_eq!(painted, " tab15 ");
+    }
+
+    #[test]
+    fn more_tabs_than_fit_in_the_centre_still_show_the_active_one() {
+        let bar = cfg().footer.clone();
+        let names: Vec<String> = (0..20).map(|i| format!("tab{i}")).collect();
+        let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        for active in [0, 15, 19] {
+            let t = tabs(&names, active);
+            let mut buf = buffer(80);
+            let hits = draw(
+                &mut buf,
+                Rect::new(0, 0, 80, 1),
+                &cfg(),
+                &bar,
+                &make_ctx(&t, &[]),
+            );
+            let (_, r) = hits
+                .iter()
+                .find(|(i, _)| *i == active)
+                .unwrap_or_else(|| panic!("no tab {active} in {:?}", row(&buf, 80)));
+            let painted: String = (r.start..r.end)
+                .map(|x| buf.cell((x, 0)).unwrap().symbol())
+                .collect();
+            assert_eq!(painted, format!(" tab{active} "));
+        }
     }
 
     #[test]
