@@ -1643,10 +1643,7 @@ impl App {
                 horizontal,
             } => {
                 let id = self.pane_or_focus(src)?;
-                let to = match window {
-                    Some(n) => self.window_index(&n)?,
-                    None => self.tab,
-                };
+                let to = self.window_or_current(window.as_ref())?;
                 self.move_pane_to_tab(id, to, horizontal)?;
                 Ok(String::new())
             }
@@ -5439,6 +5436,23 @@ mod tests {
         from_script(&mut a, "swap-window -t 1");
         assert_eq!(a.tabs[0].name, "build");
         assert_eq!(a.focus(), watched, "the view stays where it was");
+    }
+
+    #[test]
+    fn join_pane_from_a_script_joins_the_window_it_runs_in() {
+        let mut a = app();
+        let script = a.focus();
+        run(&mut a, "new-window -d").unwrap();
+        let moved = a.tabs[1].focus;
+        // The user opens another window while the script runs in the first.
+        run(&mut a, "new-window").unwrap();
+        let join = Cmd::JoinPane {
+            src: Some(moved),
+            window: None,
+            horizontal: false,
+        };
+        a.script_from(join, Some(script)).unwrap();
+        assert_eq!(a.tab_of(moved).unwrap(), a.tab_of(script).unwrap());
     }
 
     #[test]

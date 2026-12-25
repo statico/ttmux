@@ -125,6 +125,8 @@
 - `list-panes -F` knows `#{window_name}` and `#{window_active}`.
 - The `set-option` example in the help uses the real option name.
 - Double-click the title of a pane, or a tab in the status bar, to rename it.
+- `ttmux join-pane` with no `-t` in a script joins the window that the script runs
+  in, not the one you are looking at.
 
 ## 1.4.1 — 2026-12-23
 
