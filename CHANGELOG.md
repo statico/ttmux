@@ -87,6 +87,7 @@
 - A split that has no room leaves a zoomed pane zoomed.
 - `list-panes` lists the panes that a zoom hides.
 - With `focus-follows-mouse`, a program that asks for pointer movement gets it.
+- With no title row, a click on the first row of a tiled pane reaches the program.
 
 ## 1.4.1 — 2026-12-23
 

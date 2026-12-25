@@ -3072,7 +3072,17 @@ impl App {
                     self.tab_mut().layout.raise(id);
                 }
                 self.tab_mut().layout.gap = self.cfg.appearance.gap;
-                if self.tabs[self.tab].layout.drag_start(x, y) {
+                let mut grabbed = self.tab_mut().layout.drag_start(x, y);
+                // With no title row, a tile's first row is its program's.
+                let layout = &self.tabs[self.tab].layout;
+                if let Some((id, _)) = layout.dragged_pane() {
+                    let inner = layout.rect_of(id).map(|r| self.inner(id, r));
+                    if !layout.is_floating(id) && inner.is_some_and(|r| r.contains(x, y)) {
+                        self.tab_mut().layout.drag_end();
+                        grabbed = false;
+                    }
+                }
+                if grabbed {
                     self.sync_sizes();
                 } else if let Some(at) = self.copy_point(x, y, false) {
                     let pane = self.focus();
@@ -5960,6 +5970,30 @@ mod tests {
         assert!(out.contains(&last), "not clamped to the last row: {out:?}");
         // The host cursor the frame set has to survive the replay.
         assert!(out.contains('\u{1b}') && out.contains("\x1b7") && out.contains("\x1b8"));
+    }
+
+    #[test]
+    fn a_click_on_the_first_row_reaches_the_program_when_there_is_no_title() {
+        for style in [BorderStyle::None, BorderStyle::Divider] {
+            let mut a = app_running("stty -echo; printf '\\033[?1000h\\033[?1006hok'; cat -v");
+            a.cfg.appearance.border_style = style;
+            a.sync_sizes();
+            assert!(pump_until(&mut a, |a| {
+                wants_mouse(a.slots[&a.focus()].pane.screen())
+            }));
+            let id = a.focus();
+            let top = a.inner(id, a.tabs[0].layout.rect_of(id).unwrap()).y;
+            mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), 5, top);
+            mouse_at(&mut a, RELEASE, 5, top);
+            a.slots.get_mut(&id).unwrap().pane.send(b"\n");
+            assert!(
+                pump_until(&mut a, |a| {
+                    let text = a.slots[&id].pane.screen().contents();
+                    text.contains("[<0;6;1M") && text.contains("[<0;6;1m")
+                }),
+                "{style:?}: the program never heard of the click"
+            );
+        }
     }
 
     #[test]
