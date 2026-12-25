@@ -37,6 +37,16 @@ pub(crate) fn put_cell(buf: &mut Buffer, x: u16, y: u16, symbol: &str, style: St
     } else {
         symbol
     };
+    // Over the second half of a wide character, the first half goes too: the
+    // terminal would draw all of it, and ratatui would not send this cell.
+    let half = buf.cell((x, y)).is_some_and(|c| c.symbol().is_empty());
+    if half && x > 0 && !symbol.is_empty() {
+        if let Some(cell) = buf.cell_mut((x - 1, y)) {
+            if cell.symbol().width() > 1 {
+                cell.set_symbol(" ");
+            }
+        }
+    }
     if let Some(cell) = buf.cell_mut((x, y)) {
         cell.reset();
         cell.set_symbol(symbol);
@@ -747,6 +757,25 @@ mod tests {
         assert_eq!(sym(&buf, 1, 0), "世");
         assert_eq!(sym(&buf, 2, 0), "");
         assert_eq!(sym(&buf, 3, 0), "b");
+    }
+
+    /// ratatui sends no cell after a wide character, so one left standing
+    /// half under a box takes that box's edge off the screen.
+    #[test]
+    fn a_box_over_half_a_wide_character_keeps_its_edge() {
+        let mut p = vt100::Parser::new(3, 8, 0);
+        p.process("\r\na世b".as_bytes());
+        let mut buf = buffer(8, 3);
+        draw_screen(&mut buf, Rect::new(0, 0, 8, 3), p.screen(), false);
+        let rect = Rect::new(2, 0, 5, 3);
+        clear(&mut buf, rect, Style::new());
+        draw_border(&mut buf, rect, "", false, false, false, &plain());
+        let sent = buffer(8, 3).diff(&buf);
+        assert!(
+            sent.iter()
+                .any(|(x, y, c)| (*x, *y, c.symbol()) == (2, 1, "│")),
+            "{sent:?}"
+        );
     }
 
     #[test]
