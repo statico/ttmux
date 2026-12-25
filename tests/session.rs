@@ -425,6 +425,23 @@ fn starting_a_session_many_times_at_once_makes_one_server() {
 }
 
 #[test]
+fn a_session_starts_in_the_directory_ttmux_was_run_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    let mut ttmux = Command::new(env!("CARGO_BIN_EXE_ttmux"));
+    ttmux.current_dir(&dir);
+    let s = Session::start_with(ttmux);
+    let out = Command::new(env!("CARGO_BIN_EXE_ttmux"))
+        .args(["list-panes", "-F", "#{pane_current_path}"])
+        .env("TTMUX_SOCKET", &s.sock)
+        .env("TTMUX_CONFIG", "/dev/null")
+        .output()
+        .unwrap();
+    let got = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(got.trim_end(), dir.to_string_lossy());
+}
+
+#[test]
 fn a_new_client_gets_the_cursor_shape_the_program_asked_for() {
     fn wait_for_bar(c: &mut Client) {
         let deadline = Instant::now() + TIMEOUT;

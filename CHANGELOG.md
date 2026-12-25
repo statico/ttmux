@@ -155,6 +155,8 @@
 - The prefix and `r` reload the config in the tmux and screen presets too.
 - Option-click opens a file with wide or combining characters in its name, such as
   `日本.md`.
+- The first pane of a new session starts in the directory where you ran `ttmux`,
+  as in tmux, and not in your home directory.
 
 ## 1.4.1 — 2026-12-23
 

@@ -475,6 +475,9 @@ impl Pane {
             Some(c) => cmd.args(["-c", c]),
             None => cmd.args(&cfg.general.shell_args),
         }
+        // The first pane has none to follow. Without a directory the crate
+        // picks `$HOME`; tmux picks the one it was started in.
+        let cwd = cwd.or_else(|| std::env::current_dir().ok());
         if let Some(dir) = &cwd {
             cmd.cwd(dir);
         }
