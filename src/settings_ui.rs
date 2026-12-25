@@ -911,6 +911,13 @@ impl Settings {
                     // Writing it back is not always a no-op: a list splits at
                     // a comma inside an item.
                     Some(f) if f.value == buf.text() => Ok(()),
+                    Some(Field {
+                        kind: Kind::Int { min, max },
+                        ..
+                    }) => parse_num(buf.text()).and_then(|n| {
+                        let n = n.clamp(min, max).to_string();
+                        set(cfg, self.section, self.row, &n)
+                    }),
                     _ => set(cfg, self.section, self.row, buf.text()),
                 };
                 match done {
@@ -1555,6 +1562,19 @@ mod tests {
         cfg.general.scrollback = 0;
         s.on_key(c('-'), &mut cfg);
         assert_eq!(cfg.general.scrollback, 0);
+    }
+
+    #[test]
+    fn a_typed_number_is_held_to_the_range_of_its_row() {
+        let (mut s, mut cfg) = (Settings::new(), Config::default());
+        for (typed, want) in [("999", 8), ("-5", 0), ("3", 3)] {
+            goto(&mut s, &cfg, 1, "gap");
+            s.on_key(k(KeyCode::Enter), &mut cfg);
+            s.on_key(k(KeyCode::Backspace), &mut cfg);
+            type_str(&mut s, &mut cfg, typed);
+            assert_eq!(s.on_key(k(KeyCode::Enter), &mut cfg), Outcome::Apply);
+            assert_eq!(cfg.appearance.gap, want, "typed {typed}");
+        }
     }
 
     #[test]
