@@ -428,6 +428,7 @@ fn a_script_types_into_a_pane_and_lists_what_it_finds() {
         cmd.args(args)
             .env("TTMUX_CONFIG", &h.cfg)
             .env("TTMUX_SOCKET", &h.sock)
+            .env("TTMUX", &h.sock)
             .env("TTMUX_SESSION", "test")
             .env_remove("TTMUX_PANE");
         if let Some(p) = pane {
@@ -496,6 +497,30 @@ fn a_script_types_into_a_pane_and_lists_what_it_finds() {
     // pane.
     let (ok, _) = run(&h, &["send-keys", "-t", "%99", "x"]);
     assert!(!ok);
+}
+
+#[test]
+fn a_pane_of_another_session_is_not_the_caller_here() {
+    let mut h = Harness::start(80, 24);
+    h.wait_for("the first pane", |s| s.contains('\u{256d}'));
+    let run = |inside: &std::ffi::OsStr, args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))
+            .args(args)
+            .env("TTMUX_CONFIG", &h.cfg)
+            .env("TTMUX_SOCKET", &h.sock)
+            .env("TTMUX", inside)
+            .env("TTMUX_PANE", "1")
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let here = h.sock.as_os_str();
+    assert_eq!(run(here, &["split-window"]), "%2\n");
+    // %1 is a pane of the other session, and here it is one nobody named.
+    run("/tmp/elsewhere.sock".as_ref(), &["rename-pane", "far"]);
+    run(here, &["rename-pane", "near"]);
+    let panes = run(here, &["list-panes", "-F", "#{pane_id} #{pane_title}"]);
+    assert_eq!(panes, "%1 near\n%2 far\n");
 }
 
 #[test]

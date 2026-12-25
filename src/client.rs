@@ -425,6 +425,12 @@ pub fn command(session: &str, argv: &[String]) -> Result<(u8, String)> {
         .ok()
         .and_then(|p| p.parse().ok());
     let path = proto::socket_path(session)?;
+    // Another session has its own pane with that number. `TTMUX` is the
+    // socket of the session the shell is in, or no path without a server.
+    let elsewhere = std::env::var_os("TTMUX")
+        .map(std::path::PathBuf::from)
+        .is_some_and(|inside| inside.is_absolute() && inside != path);
+    let pane = pane.filter(|_| !elsewhere);
     // No session is its own exit code: a script can tell "nothing running"
     // from "the command failed" without reading the message.
     let Ok(mut sock) = UnixStream::connect(&path) else {

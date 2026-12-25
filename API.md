@@ -39,8 +39,8 @@ Inside the session, `-t` picks what the command acts on:
 The pane a script runs in is `$TTMUX_PANE`, which every pane has set, the
 way tmux sets `$TMUX_PANE`. So a script that captures or splits "its own"
 pane keeps working while you click around in other panes. From a shell
-outside ttmux, or from the <kbd>:</kbd> line, there is no such pane and the
-focused one is used.
+outside ttmux, from a pane of another session, or from the <kbd>:</kbd>
+line, there is no such pane and the focused one is used.
 
 `split-window`, `new-window` and `break-pane` print what they made: the new
 pane's id, or the new window's number. Capture it instead of guessing:

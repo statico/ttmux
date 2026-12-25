@@ -138,6 +138,8 @@
 - `split-window`, `new-window` and `respawn-pane` leave the words after the command
   to it, as tmux does. Before, `new-window tail -n 5 log` ran `tail log` in a window
   named 5. Give ttmux's own flags before the command.
+- A command that you send to another session from a pane acts on the focused pane
+  there, not on the pane that has the same number as yours.
 
 ## 1.4.1 — 2026-12-23
 
