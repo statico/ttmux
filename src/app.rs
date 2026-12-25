@@ -2038,6 +2038,7 @@ impl App {
         // Follow the pane, the way tmux's join-pane selects the destination.
         // `close_tab_at` may also have moved `self.tab` off the source.
         self.tab = to;
+        self.tabs[to].last = Some(near);
         self.tabs[to].focus = id;
         // A zoom there would hide the pane that just arrived, and typing
         // would go to a pane nothing is drawing.
@@ -5307,6 +5308,20 @@ mod tests {
         a.move_pane_to_tab(id, 1, false).unwrap();
         assert_eq!(a.tabs[1].layout.zoomed, None, "zoom would hide the arrival");
         assert_eq!(a.tabs[1].focus, id);
+    }
+
+    #[test]
+    fn last_pane_goes_back_from_a_pane_that_joined_the_window() {
+        let mut a = app();
+        let id = a.focus();
+        a.dispatch(Action::Split(Dir::Right)).unwrap();
+        a.dispatch(Action::NewTab).unwrap();
+        a.dispatch(Action::Split(Dir::Right)).unwrap();
+        a.dispatch(Action::Split(Dir::Down)).unwrap();
+        let was = a.focus();
+        a.move_pane_to_tab(id, 1, false).unwrap();
+        a.dispatch(Action::LastPane).unwrap();
+        assert_eq!(a.focus(), was);
     }
 
     #[test]

@@ -89,6 +89,7 @@
 - With `focus-follows-mouse`, a program that asks for pointer movement gets it.
 - With no title row, a click on the first row of a tiled pane reaches the program.
 - A pane you were dragging when you changed tabs is no longer held when you come back.
+- `last-pane` works after a pane joins a tab.
 
 ## 1.4.1 — 2026-12-23
 
