@@ -152,6 +152,27 @@ fn a_remote_pane_shows_its_output_here_and_takes_keys_from_here() {
 }
 
 #[test]
+fn a_remote_tab_with_more_panes_than_fit_loses_none_of_them() {
+    let path = std::env::var("PATH").unwrap();
+    let far = Session::start(path);
+    let bin = tempfile::tempdir().unwrap();
+    let near = Session::start(fake_ssh(bin.path(), &far.sock));
+    // Split evenly, so that all of them fit over there.
+    for (panes, side) in [(1, "-h"), (2, "-v"), (4, "-h"), (8, "-v")] {
+        for pane in 1..=panes {
+            let target = format!("%{pane}");
+            assert!(far
+                .run(&["split-window", side, "-t", &target])
+                .status
+                .success());
+        }
+    }
+
+    assert!(near.run(&["connect", "farhost"]).status.success());
+    near.wait_for(&["list-panes", "-a"], |p| p.lines().count() == 17);
+}
+
+#[test]
 fn a_link_that_worked_keeps_trying_when_the_far_session_goes_away() {
     let path = std::env::var("PATH").unwrap();
     let far = Session::start(path);

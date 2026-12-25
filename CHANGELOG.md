@@ -54,6 +54,8 @@
   in view when you press Enter.
 - `choose-pane` goes to the pane you picked, even if a tab closed while the list
   was open.
+- `ttmux connect` shows every pane of a remote tab, as long as any pane here has
+  room. Before, panes that did not fit beside the focused one were lost.
 
 ## 1.4.1 — 2026-12-23
 

@@ -1337,7 +1337,17 @@ impl App {
                     let near = self.tabs[ti].focus;
                     // ponytail: the local layout is this side's own; the
                     // remote split's direction and ratio are not carried.
-                    self.tabs[ti].layout.insert(id, Some(near), None);
+                    let layout = &mut self.tabs[ti].layout;
+                    let others = layout.ids();
+                    // With no room there, beside any other that has some: a
+                    // pane in no tab is one nobody can see or close. If none
+                    // has, the next tree tries again.
+                    if !std::iter::once(near)
+                        .chain(others)
+                        .any(|near| layout.insert(id, Some(near), None))
+                    {
+                        self.note(format!("{host}: no room to show every pane"));
+                    }
                 }
             }
         }
