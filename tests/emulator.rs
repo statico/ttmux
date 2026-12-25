@@ -53,6 +53,36 @@ fn a_region_pinned_to_the_top_still_feeds_scrollback() {
 }
 
 #[test]
+fn a_shorter_screen_keeps_the_newest_lines_and_the_cursor() {
+    // A full shell pane, split in two: the prompt is what must stay in view,
+    // and what no longer fits is history, not gone.
+    let text: String = (1..=9).map(|i| format!("line{i}\r\n")).collect();
+    let mut p = Parser::new(10, 20, 100);
+    p.process(format!("{text}prompt$").as_bytes());
+    p.screen_mut().set_size(5, 20);
+    assert_eq!(p.screen().contents(), "line6\nline7\nline8\nline9\nprompt$");
+    assert_eq!(p.screen().cursor_position(), (4, 7));
+    assert_eq!(p.screen().scrolled_off(), 5);
+    assert_eq!(
+        p.screen().history(),
+        ["line1", "line2", "line3", "line4", "line5"]
+    );
+    // Blank rows under the cursor go first, so a short one does not move.
+    let mut p = Parser::new(10, 20, 100);
+    p.process(b"line1\r\nprompt$");
+    p.screen_mut().set_size(5, 20);
+    assert_eq!(p.screen().contents(), "line1\nprompt$");
+    assert_eq!(p.screen().scrolled_off(), 0);
+    // The shell's screen under a full-screen program shrinks the same way.
+    let mut p = Parser::new(10, 20, 100);
+    p.process(format!("{text}prompt$\x1b[?1049h\x1b[10;1Hstatus").as_bytes());
+    p.screen_mut().set_size(5, 20);
+    p.process(b"\x1b[?1049l");
+    assert_eq!(p.screen().contents(), "line6\nline7\nline8\nline9\nprompt$");
+    assert_eq!(p.screen().cursor_position(), (4, 7));
+}
+
+#[test]
 fn csi_3j_clears_the_scrollback_only() {
     let mut p = screen("");
     for i in 0..10 {

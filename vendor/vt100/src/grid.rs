@@ -68,6 +68,19 @@ impl Grid {
     }
 
     pub fn set_size(&mut self, size: Size) {
+        // A shorter screen loses the rows below the cursor first. If that is
+        // not enough, the rest scroll off the top, so that the newest text
+        // and the cursor stay on screen and the oldest goes to scrollback.
+        let over = (self.pos.row + 1).saturating_sub(size.rows);
+        if over > 0 {
+            let region = (self.scroll_top, self.scroll_bottom);
+            (self.scroll_top, self.scroll_bottom) = (0, self.size.rows - 1);
+            self.scroll_up(over);
+            (self.scroll_top, self.scroll_bottom) = region;
+            self.pos.row -= over;
+            self.saved_pos.row = self.saved_pos.row.saturating_sub(over);
+        }
+
         if size.cols != self.size.cols {
             for row in &mut self.rows {
                 row.wrap(false);

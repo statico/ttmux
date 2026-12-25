@@ -34,6 +34,8 @@
   crashes the server when that line is next edited.
 - A large paste into a program that is not reading its input no longer freezes
   every pane.
+- Making a pane shorter keeps the newest lines and the prompt on screen. The
+  oldest go to scrollback. Before, the newest were deleted.
 
 ## 1.4.1 — 2026-12-23
 
