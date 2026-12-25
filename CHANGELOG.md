@@ -101,6 +101,8 @@
   inside it.
 - An escape sequence with a huge count no longer stalls the session or adds blank
   lines to the scrollback.
+- An escape sequence (OSC) that never ends no longer uses memory without limit. One
+  over 16 MB, such as a very large clipboard copy, is dropped.
 
 ## 1.4.1 — 2026-12-23
 

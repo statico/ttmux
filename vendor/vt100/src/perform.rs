@@ -12,6 +12,9 @@ pub struct WrappedScreen<CB: crate::callbacks::Callbacks = ()> {
     /// The DCS being read: intermediates, final character and body, or
     /// `None` once it outgrew `DCS_MAX`.
     dcs: Option<(Vec<u8>, char, Vec<u8>)>,
+    /// Bytes read since the parser last reported something. Inside an OSC it
+    /// reports nothing until the end.
+    pub silent: usize,
 }
 
 impl WrappedScreen<()> {
@@ -34,12 +37,14 @@ impl<CB: crate::callbacks::Callbacks> WrappedScreen<CB> {
             ),
             callbacks,
             dcs: None,
+            silent: 0,
         }
     }
 }
 
 impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
     fn print(&mut self, c: char) {
+        self.silent = 0;
         if c == '\u{fffd}' || ('\u{80}'..'\u{a0}').contains(&c) {
             self.callbacks.unhandled_char(&mut self.screen, c);
         } else {
@@ -48,6 +53,7 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
     }
 
     fn execute(&mut self, b: u8) {
+        self.silent = 0;
         match b {
             7 => self.callbacks.audible_bell(&mut self.screen),
             8 => self.screen.bs(),
@@ -64,6 +70,7 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, b: u8) {
+        self.silent = 0;
         if let Some(i) = intermediates.first() {
             self.callbacks.unhandled_escape(
                 &mut self.screen,
@@ -102,6 +109,7 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
         _ignore: bool,
         c: char,
     ) {
+        self.silent = 0;
         let unhandled = |screen: &mut crate::screen::Screen| {
             self.callbacks.unhandled_csi(
                 screen,
@@ -219,6 +227,7 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
     }
 
     fn put(&mut self, b: u8) {
+        self.silent = 0;
         if let Some((_, _, body)) = &mut self.dcs {
             if body.len() == DCS_MAX {
                 self.dcs = None;
@@ -240,6 +249,7 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
     }
 
     fn osc_dispatch(&mut self, params: &[&[u8]], bel_terminated: bool) {
+        self.silent = 0;
         match params {
             // The parser splits at every `;`, and a name may hold some.
             [b"0", s @ ..] if !s.is_empty() => {

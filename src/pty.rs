@@ -1688,6 +1688,26 @@ mod tests {
     }
 
     #[test]
+    fn an_osc_that_does_not_end_is_dropped() {
+        let mut p = vt100::Parser::new_with_callbacks(10, 20, 0, Sink::default());
+        p.process(b"\x1b]2;");
+        for _ in 0..40 {
+            p.process(&[b'A'; 1024 * 1024]);
+        }
+        p.process(b"\x07shown");
+        assert_eq!(p.callbacks().title.len(), 0, "all of it was kept");
+        assert_eq!(p.screen().contents(), "shown");
+        p.process(b"\x1b]2;next\x07");
+        assert_eq!(p.callbacks().title, "next");
+        // Nor does a long wait in plain text count towards the limit.
+        for _ in 0..20 {
+            p.process(&b"\x1b[?25l\x1b[?25h".repeat(90_000));
+        }
+        p.process(b"\rfine!");
+        assert_eq!(p.screen().contents(), "fine!");
+    }
+
+    #[test]
     fn theme_queries_answer_from_the_background() {
         assert_eq!(
             theme_of(&Some(("".into(), "rgb:1a1a/1b1b/2626".into()))),

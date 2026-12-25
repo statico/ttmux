@@ -1,3 +1,7 @@
+/// Longest OSC collected. `vte` has no limit of its own, so one that never
+/// ends would grow for ever. Only a clipboard copy (OSC 52) is ever big.
+const OSC_MAX: usize = 16 * 1024 * 1024;
+
 /// A parser for terminal output which produces an in-memory representation of
 /// the terminal contents.
 pub struct Parser<CB: crate::callbacks::Callbacks = ()> {
@@ -46,7 +50,15 @@ impl<CB: crate::callbacks::Callbacks> Parser<CB> {
     /// Processes the contents of the given byte string, and updates the
     /// in-memory terminal state.
     pub fn process(&mut self, bytes: &[u8]) {
+        self.screen.silent += bytes.len();
         self.parser.advance(&mut self.screen, bytes);
+        if self.screen.silent > OSC_MAX {
+            // Drop what was collected and read on inside an OSC that means
+            // nothing, so the rest is not printed.
+            self.parser = vte::Parser::new();
+            self.parser.advance(&mut self.screen, b"\x1b]x");
+            self.screen.silent = 0;
+        }
     }
 
     /// Returns a reference to a [`Screen`](crate::Screen) object containing
