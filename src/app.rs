@@ -2759,10 +2759,23 @@ impl App {
                 let to = hits()
                     .get((*sel).min(hits().len().saturating_sub(1)))
                     .map(|r| (r.tab, r.pane));
+                // The rows are as old as the list, and a pane or a tab may
+                // have closed since. So a pick is found by its panes, not by
+                // the number its tab had.
+                let ids: Vec<PaneId> = rows
+                    .iter()
+                    .filter(|r| {
+                        to.is_some_and(|(tab, p)| r.tab == tab && (p.is_none() || r.pane == p))
+                    })
+                    .filter_map(|r| r.pane)
+                    .collect();
                 self.overlay = Overlay::None;
-                if let Some((tab, pane)) = to {
+                let found = ids
+                    .iter()
+                    .find_map(|id| Some((self.tab_of(*id).ok()?, *id)));
+                if let (Some((_, pane)), Some((tab, id))) = (to, found) {
                     self.select_tab(tab);
-                    if let Some(id) = pane {
+                    if pane.is_some() {
                         self.set_focus(id);
                     }
                     self.relayout();
@@ -4615,6 +4628,49 @@ mod tests {
         assert_eq!(a.tab, 0);
         assert_eq!(a.focus(), target);
         assert_eq!(a.last_tab, Some(1), "last-tab comes back here");
+    }
+
+    #[test]
+    fn choose_pane_finds_its_pick_after_an_earlier_tab_closed() {
+        // The row of a tab with two panes, then the row of its first pane.
+        for (row, name) in [(2, "tab"), (3, "pane")] {
+            let mut a = app();
+            a.dispatch(Action::NewTab).unwrap();
+            a.dispatch(Action::NewTab).unwrap();
+            a.dispatch(Action::Split(Dir::Right)).unwrap();
+            a.dispatch(Action::NewTab).unwrap();
+            let want = a.tabs[2].layout.ids();
+
+            a.dispatch(Action::ChoosePane).unwrap();
+            let Overlay::Switch { sel, .. } = &mut a.overlay else {
+                panic!()
+            };
+            *sel = row;
+            // The shell in tab 1 exits while the list is open.
+            let gone = a.tabs[0].focus;
+            a.close_pane(gone);
+            a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+                .unwrap();
+            assert_eq!(a.tabs[a.tab].layout.ids(), want, "picked the {name}");
+            assert!(want.contains(&a.focus()), "typing goes to no pane here");
+        }
+    }
+
+    #[test]
+    fn choose_pane_ignores_a_pick_that_has_exited() {
+        let mut a = app();
+        let gone = a.focus();
+        a.dispatch(Action::Split(Dir::Right)).unwrap();
+        let left = a.focus();
+        a.dispatch(Action::ChoosePane).unwrap();
+        let Overlay::Switch { sel, .. } = &mut a.overlay else {
+            panic!()
+        };
+        *sel = 1;
+        a.close_pane(gone);
+        a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        assert_eq!(a.focus(), left, "typing goes to a pane that is gone");
     }
 
     #[test]

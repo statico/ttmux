@@ -52,6 +52,8 @@
   character.
 - The rename-tab prompt names the tab it was opened for, even if another tab is
   in view when you press Enter.
+- `choose-pane` goes to the pane you picked, even if a tab closed while the list
+  was open.
 
 ## 1.4.1 — 2026-12-23
 
