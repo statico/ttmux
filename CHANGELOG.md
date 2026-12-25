@@ -17,6 +17,8 @@
 - `last-window` goes back from a window you just opened.
 - `send-keys` knows the tmux key names `BSpace`, `BTab`, `DC`, `IC`, `NPage` and
   `PPage`, and stacked modifiers such as `C-M-x`. Before, it typed them out.
+- `set-option` leaves a config file that it cannot read alone, and says so.
+  Before, it wrote the defaults over it.
 
 ## 1.4.1 — 2026-12-23
 

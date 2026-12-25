@@ -1924,7 +1924,13 @@ impl App {
     /// Write one dotted key into the config file. The file is the config, so
     /// a scripted change survives a restart.
     fn set_option(&mut self, key: &str, value: &str) -> Result<()> {
-        let text = std::fs::read_to_string(&self.cfg_path).unwrap_or_default();
+        // Only a missing file means the defaults. One that is there but cannot
+        // be read would be written over with them.
+        let text = match std::fs::read_to_string(&self.cfg_path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => bail!("{}: {e}", self.cfg_path.display()),
+        };
         let mut doc: toml::Value = if text.trim().is_empty() {
             toml::Value::try_from(Config::default())?
         } else {
@@ -5112,6 +5118,19 @@ mod tests {
             a.show_options(Some("keys.ctrl+b ."), false).unwrap(),
             "rename-tab"
         );
+    }
+
+    #[test]
+    fn set_option_leaves_a_config_it_cannot_read_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ttmux.toml");
+        // A comment saved as Latin-1, so the file is not UTF-8.
+        let text = b"# caf\xe9\n[keys]\n\"ctrl+b x\" = \"new-tab\"\n";
+        std::fs::write(&path, text).unwrap();
+        let mut a = app();
+        a.cfg_path = path.clone();
+        assert!(a.set_option("general.mouse", "false").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), text, "the bindings are gone");
     }
 
     #[test]
