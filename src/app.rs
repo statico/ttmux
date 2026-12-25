@@ -674,6 +674,10 @@ impl App {
                     // Reflow moves every line, so the cells the standing
                     // images were captured at no longer mean anything.
                     slot.images.clear();
+                    // Past the new edge it would not be drawn, nor find a word.
+                    if let Some(c) = self.copy.as_mut().filter(|c| c.pane == id) {
+                        c.cursor.1 = c.cursor.1.min(cols - 1);
+                    }
                 }
             }
         }
@@ -6157,6 +6161,26 @@ mod tests {
         // on, the first digit of that row.
         let want = format!("{}\n{}\n{}\n{}", first - 2, first - 1, first, first + 1);
         assert_eq!(a.paste_buffer, want[..want.len() - 1]);
+    }
+
+    #[test]
+    fn the_copy_cursor_stays_in_a_pane_that_gets_narrower() {
+        let mut a = app();
+        a.cfg.general.copy_mode = true;
+        a.dispatch(Action::CopyMode).unwrap();
+        a.on_key(KeyEvent::new(KeyCode::Char('$'), KeyModifiers::NONE))
+            .unwrap();
+        a.area = Rect::new(0, 0, 40, 24);
+        a.relayout();
+        let cols = a.slots[&a.focus()].pane.screen().size().1;
+        assert_eq!(a.copy.as_ref().unwrap().cursor.1, cols - 1);
+
+        let mut term = Terminal::new(TestBackend::new(40, 24)).unwrap();
+        a.draw(&mut term, &mut FakeHost::default()).unwrap();
+        let shown = term.backend().buffer().content().iter();
+        let body = shown.take(40 * 23);
+        let cursors = body.filter(|c| c.modifier.contains(Modifier::REVERSED));
+        assert_eq!(cursors.count(), 1, "the cursor is not drawn");
     }
 
     #[test]
