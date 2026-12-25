@@ -144,6 +144,8 @@
 - `send-keys` keeps the spaces around a one-character word or a key name.
 - `send-keys` types words such as `F0` and `f42`, which are not keys.
 - `-t` finds a window whose name is a number, such as `404`.
+- `#{window_width}` and `#{window_id}` in `list-panes -F` no longer print the
+  width and id of the pane.
 
 ## 1.4.1 — 2026-12-23
 

@@ -780,11 +780,13 @@ pub fn commands_json() -> String {
 /// the same fields, so a tmux format string works as written. A flag prints
 /// as 1 or 0 and an unknown field as nothing, as in tmux.
 pub fn format_row(format: &str, row: &serde_json::Value) -> String {
+    // Only a pane row has a `window`. `window_width` is not a pane's width.
+    let own = match row.get("window") {
+        Some(_) => "pane_",
+        None => "window_",
+    };
     let field = |key: &str| {
-        let bare = key
-            .strip_prefix("pane_")
-            .or_else(|| key.strip_prefix("window_"))
-            .unwrap_or(key);
+        let bare = key.strip_prefix(own).unwrap_or(key);
         let bare = bare.strip_suffix("_flag").unwrap_or(bare);
         // A pane row calls its window `window`; a window row calls it `index`.
         let alias = match key {
@@ -2009,6 +2011,17 @@ mod tests {
         );
         assert_eq!(format_row("#{nope}|#{unclosed", &win), "|#{unclosed");
         assert!(fails("list-panes --json -F x"));
+    }
+
+    #[test]
+    fn a_format_never_gives_the_panes_field_for_the_windows() {
+        let pane = serde_json::json!({"id": "%2", "window": 1, "width": 40});
+        assert_eq!(
+            format_row("#{window_id}|#{window_width}|#{pane_width}", &pane),
+            "||40"
+        );
+        let win = serde_json::json!({"index": 3, "active": true});
+        assert_eq!(format_row("#{pane_index}|#{window_active}", &win), "|1");
     }
 
     #[test]
