@@ -406,10 +406,18 @@ fn key_row(cfg: &Config, b: &str) -> Option<usize> {
     cfg.keymap().0.keys().position(|k| *k == want)
 }
 
+/// Bind `b` in place of every spelling of it. The config takes more than one,
+/// and of two the last in the table wins.
+fn bind(cfg: &mut Config, b: &str, action: &str) {
+    cfg.keys
+        .retain(|k, _| k.parse::<Binding>() != b.parse::<Binding>());
+    cfg.keys.insert(b.to_string(), action.to_string());
+}
+
 /// Unbind `b`. Writes `"none"` rather than removing the override, because
 /// removing it would restore the preset's binding instead of clearing it.
 fn unbind(cfg: &mut Config, b: &str) {
-    cfg.keys.insert(b.to_string(), "none".to_string());
+    bind(cfg, b, "none");
 }
 
 /// Write `value` back into `cfg`. The inverse of [`fields`]; an `Err` is shown
@@ -576,7 +584,7 @@ fn set(cfg: &mut Config, section: usize, index: usize, value: &str) -> Result<()
             if b != old {
                 unbind(cfg, &old);
             }
-            cfg.keys.insert(b.to_string(), a.to_string());
+            bind(cfg, b, a);
         }
         _ => return Err("no such field".into()),
     }
@@ -1002,7 +1010,7 @@ impl Settings {
             KeyCode::Enter => {
                 self.edit = Edit::None;
                 if let Some(a) = matches.get(sel) {
-                    cfg.keys.insert(chord.clone(), a.to_string());
+                    bind(cfg, &chord, a);
                     if let Some(i) = key_row(cfg, &chord) {
                         self.section = KEYS;
                         self.row = i;
@@ -1866,6 +1874,39 @@ mod tests {
         assert_eq!(cfg.keys["alt+left"], "none");
         assert_eq!(key_row(&cfg, "alt+left"), None);
         assert_eq!(fields(&cfg, KEYS).len(), n - 1);
+    }
+
+    /// The config takes more than one spelling of a key, and the panel writes
+    /// only one of them.
+    #[test]
+    fn a_binding_spelled_another_way_in_the_config_can_still_be_changed() {
+        let written = || {
+            let mut cfg = Config::default();
+            cfg.keys.insert("option+f9".into(), "detach".into());
+            cfg
+        };
+        let (mut s, mut cfg) = (Settings::new(), written());
+        s.section = KEYS;
+        s.focus = Focus::Fields;
+        s.row = krow(&cfg, "alt+f9");
+        assert_eq!(s.on_key(c('d'), &mut cfg), Outcome::Apply);
+        assert_eq!(key_row(&cfg, "alt+f9"), None, "still bound: {:?}", cfg.keys);
+
+        let mut cfg = written();
+        let row = krow(&cfg, "alt+f9");
+        set(&mut cfg, KEYS, row, "alt+f9 → quit").unwrap();
+        let (map, _) = cfg.keymap();
+        assert_eq!(map[&"alt+f9".parse().unwrap()], Action::Quit);
+
+        // Unbound under the other spelling, then added again.
+        let (mut s, mut cfg) = (Settings::new(), Config::default());
+        cfg.keys.insert("option+f9".into(), "none".into());
+        s.section = KEYS;
+        s.on_key(c('a'), &mut cfg);
+        s.on_key(KeyEvent::new(KeyCode::F(9), KeyModifiers::ALT), &mut cfg);
+        type_str(&mut s, &mut cfg, "quit");
+        s.on_key(k(KeyCode::Enter), &mut cfg);
+        assert!(key_row(&cfg, "alt+f9").is_some(), "{:?}", cfg.keys);
     }
 
     #[test]
