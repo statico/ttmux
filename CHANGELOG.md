@@ -181,6 +181,8 @@
 - Programs can set and clear tab stops, as `tabs -4` does.
 - In terminals with the kitty keyboard protocol, alt and shift with a symbol or
   letter reach the program as the shifted character, such as `M->` in emacs.
+- In the same terminals, ctrl+^, ctrl+_ and ctrl+@ reach the program. Before, it
+  got a plain `6`, `-` or `2`.
 
 ## 1.4.1 — 2026-12-23
 

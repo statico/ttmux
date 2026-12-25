@@ -132,12 +132,14 @@ fn ctrl_byte(c: char) -> Option<u8> {
     let c = c.to_ascii_lowercase();
     Some(match c {
         'a'..='z' => c as u8 - b'a' + 1,
-        ' ' | '@' => 0x00,
+        ' ' | '@' | '2' => 0x00,
+        '3'..='7' => c as u8 - b'3' + 0x1b,
+        '8' | '?' => 0x7f,
         '[' => 0x1b,
         '\\' => 0x1c,
         ']' => 0x1d,
         '^' => 0x1e,
-        '_' | '/' => 0x1f,
+        '_' | '/' | '-' => 0x1f,
         _ => return None,
     })
 }

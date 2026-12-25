@@ -36,6 +36,25 @@ fn sh(id: PaneId, script: &str, cols: u16, rows: u16) -> Pane {
     Pane::spawn_cmd(id, cmd, 100, cols, rows).expect("spawn")
 }
 
+/// Vim changes to the other file with ctrl+^ and emacs undoes with ctrl+_. A
+/// terminal with the kitty keyboard protocol reports them as `6` and `-` with
+/// ctrl and shift. The digits have had these control characters since the
+/// VT220.
+#[test]
+fn ctrl_with_a_digit_or_a_dash_sends_the_control_character() {
+    let send = |c, mods| ttmux::input::encode_key(key(c, mods), false, Default::default());
+    let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+    assert_eq!(send('6', ctrl_shift), b"\x1e");
+    assert_eq!(send('-', ctrl_shift), b"\x1f");
+    assert_eq!(send('2', ctrl_shift), b"\x00");
+    assert_eq!(send('3', KeyModifiers::CONTROL), b"\x1b");
+    assert_eq!(send('8', KeyModifiers::CONTROL), b"\x7f");
+    assert_eq!(send('-', KeyModifiers::CONTROL), b"\x1f");
+    // These have none.
+    assert_eq!(send('1', KeyModifiers::CONTROL), b"1");
+    assert_eq!(send('9', KeyModifiers::CONTROL), b"9");
+}
+
 #[test]
 fn default_keys_drive_the_default_layout() {
     // The exact path a keystroke takes in the app: config -> Keys -> Action.
