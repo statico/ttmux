@@ -164,6 +164,8 @@
 - Turning `general.mouse` on or off reaches the terminals that are attached.
 - If the config file has an error when a session starts, ttmux shows the error.
   Before, it used the defaults and said nothing.
+- ttmux shows the first line of `[keys]` that it cannot use, at the start and when
+  you reload the config.
 
 ## 1.4.1 — 2026-12-23
 

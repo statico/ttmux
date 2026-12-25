@@ -557,6 +557,7 @@ impl App {
         // Not just on reload: a widget that is in the config at startup has
         // to run too.
         app.widgets.reload(&app.cfg.status.widgets);
+        app.note_bad_key();
         app
     }
 
@@ -1241,6 +1242,13 @@ impl App {
 
     pub(crate) fn note(&mut self, msg: impl Into<String>) {
         self.message = Some((msg.into(), Instant::now()));
+    }
+
+    /// Name the first line of `[keys]` that binds nothing, if there is one.
+    fn note_bad_key(&mut self) {
+        if let Some(e) = self.cfg.keymap().1.first() {
+            self.note(format!("config: {e}"));
+        }
     }
 
     // ----------------------------------------------------------- remote
@@ -2404,6 +2412,7 @@ impl App {
                 Ok(c) => {
                     self.apply_config(c);
                     self.note("config reloaded");
+                    self.note_bad_key();
                 }
                 Err(e) => self.note(format!("config: {e}")),
             },
@@ -6179,6 +6188,21 @@ mod tests {
             }),
             "the program never heard of the pointer moving"
         );
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_bound_is_reported_at_the_start_and_on_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ttmux.toml");
+        let text = "[general]\nshell = \"/bin/cat\"\n[keys]\n\"ctrl+t y\" = \"nosuch\"\n";
+        std::fs::write(&path, text).unwrap();
+        let cfg = Config::load(&path).unwrap();
+        let mut a = App::new(cfg, path, Rect::new(0, 0, 80, 24)).unwrap();
+        for when in ["start", "reload"] {
+            let (msg, _) = a.message.take().unwrap_or((String::new(), Instant::now()));
+            assert!(msg.contains("ctrl+t y"), "{when}: {msg:?}");
+            a.dispatch(Action::ReloadConfig).unwrap();
+        }
     }
 
     #[test]
