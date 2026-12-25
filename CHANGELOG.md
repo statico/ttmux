@@ -14,6 +14,7 @@
   kitty keyboard protocol. Before, they selected tabs 4 to 7.
 - Flags after `--` belong to the command being run, as API.md says.
   `ttmux split-window -- top -d 5` no longer loses the `-d`.
+- `last-window` goes back from a window you just opened.
 
 ## 1.4.1 — 2026-12-23
 

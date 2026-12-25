@@ -1156,6 +1156,10 @@ impl App {
             self.tab = before;
             return Err(e);
         }
+        // `last-tab` goes back to where this was opened from.
+        if self.tab != before {
+            self.last_tab = Some(before);
+        }
         self.sync_sizes();
         Ok(())
     }
@@ -1638,7 +1642,7 @@ impl App {
                 command,
                 detached,
             } => {
-                let was = self.tab;
+                let was = (self.tab, self.last_tab);
                 self.new_tab(command.as_deref())?;
                 let i = self.tab;
                 if let Some(name) = name {
@@ -1646,7 +1650,7 @@ impl App {
                     self.tabs[i].renamed = true;
                 }
                 if detached {
-                    self.tab = was;
+                    (self.tab, self.last_tab) = was;
                     self.relayout();
                 }
                 Ok(format!("{}", i + 1))
@@ -4785,6 +4789,19 @@ mod tests {
         // Without -d the new pane takes focus, as before.
         let out = run(&mut a, "split-window").unwrap();
         assert_eq!(format!("%{}", a.focus()), out);
+    }
+
+    #[test]
+    fn last_window_goes_back_from_a_window_just_opened() {
+        let mut a = app();
+        let first = a.focus();
+        run(&mut a, "new-window").unwrap();
+        run(&mut a, "last-window").unwrap();
+        assert_eq!(a.focus(), first, "stayed on the new window");
+        // Back again, and a window opened behind the view changes nothing.
+        run(&mut a, "new-window -d").unwrap();
+        run(&mut a, "last-window").unwrap();
+        assert_eq!(a.tab, 1);
     }
 
     #[test]
