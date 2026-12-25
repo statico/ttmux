@@ -573,6 +573,9 @@ impl Grid {
     }
 
     pub fn insert_lines(&mut self, count: u16) {
+        if !self.in_scroll_region() {
+            return;
+        }
         for _ in 0..count {
             self.rows.remove(usize::from(self.scroll_bottom));
             self.rows.insert(usize::from(self.pos.row), self.new_row());
@@ -582,6 +585,9 @@ impl Grid {
     }
 
     pub fn delete_lines(&mut self, count: u16) {
+        if !self.in_scroll_region() {
+            return;
+        }
         for _ in 0..(count.min(self.size.rows - self.pos.row)) {
             self.rows
                 .insert(usize::from(self.scroll_bottom) + 1, self.new_row());
@@ -675,7 +681,9 @@ impl Grid {
         let extra_lines = count.saturating_sub(self.pos.row);
         self.pos.row = self.pos.row.saturating_sub(count);
         let lines = self.row_clamp_top(in_scroll_region);
-        self.scroll_down(lines + extra_lines);
+        if in_scroll_region {
+            self.scroll_down(lines + extra_lines);
+        }
     }
 
     pub fn row_set(&mut self, i: u16) {

@@ -7,6 +7,8 @@ can fix what its panes run into. Changes from upstream:
   (`⚠️`), ZWJ sequences, skin tones and flag pairs share one wide cell.
 - Lines scrolled off a region anchored at the top row go to scrollback,
   as in xterm, so apps that pin a footer with DECSTBM keep their history.
+- `CSI L`, `CSI M` and `ESC M` scroll nothing while the cursor is outside
+  the scroll region, as in xterm.
 - `CSI 3 J` clears the scrollback.
 - `Screen::scrolled_off` counts the rows that have left the top of the
   screen, so copy mode can hold a selection on its text.

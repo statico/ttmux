@@ -115,6 +115,26 @@ fn csi_3j_clears_the_scrollback_only() {
 }
 
 #[test]
+fn line_moves_outside_the_scroll_region_do_nothing() {
+    // Rows 2 and 3 scroll; the header above and the footer below do not.
+    for (row, seq) in [
+        (1, "\x1b[L"),
+        (1, "\x1b[M"),
+        (1, "\x1bM"),
+        (4, "\x1b[L"),
+        (4, "\x1b[M"),
+        (5, "\x1b[2M"),
+    ] {
+        let p = screen(&format!("1\r\n2\r\n3\r\n4\r\n5\x1b[2;3r\x1b[{row};1H{seq}"));
+        assert_eq!(
+            p.screen().contents(),
+            "1\n2\n3\n4\n5",
+            "{seq:?} in row {row}"
+        );
+    }
+}
+
+#[test]
 fn extended_sgr_is_kept_on_the_cell() {
     let p =
         screen("\x1b[4:3;58:2::255:0:0;9;5;8mA\x1b[4:0;59;29;25;28;21mB\x1b[38:2::1:2:3;48;5;7mC");

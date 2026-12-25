@@ -97,6 +97,8 @@
   last column, not the one after it.
 - A new pane height no longer breaks wrapped lines in two or overwrites the last
   character of a full line.
+- Inserting or deleting lines outside the scroll region no longer moves the lines
+  inside it.
 
 ## 1.4.1 — 2026-12-23
 
