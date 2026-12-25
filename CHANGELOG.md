@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 — 2026-12-25
 
 - A terminal that stops reading for a few seconds stays attached, and gets
   one repaint when it reads again. Before, the server closed the connection
