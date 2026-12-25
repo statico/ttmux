@@ -1702,6 +1702,17 @@ mod tests {
     }
 
     #[test]
+    fn a_word_that_ends_in_a_plus_is_typed_whole() {
+        for word in ["1+", "main+"] {
+            assert_eq!(key_word(word), chars(word), "{word}");
+        }
+        assert_eq!(
+            key_word("ctrl++"),
+            [KeyEvent::new(KeyCode::Char('+'), KeyModifiers::CONTROL)]
+        );
+    }
+
+    #[test]
     fn a_single_capital_letter_keeps_its_case() {
         let Cmd::SendKeys { keys, .. } = parsed("send-keys A") else {
             panic!("not send-keys");

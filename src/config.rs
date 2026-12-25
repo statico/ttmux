@@ -112,7 +112,7 @@ impl FromStr for Chord {
         let mut parts: Vec<&str> = lower.split('+').collect();
         // A trailing `+` means the key itself is `+`: "ctrl++" -> ["ctrl", "", ""].
         let key = match parts.pop() {
-            Some("") if !parts.is_empty() => {
+            Some("") if parts.last() == Some(&"") => {
                 parts.pop();
                 "+".to_string()
             }
