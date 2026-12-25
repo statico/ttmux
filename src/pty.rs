@@ -1,14 +1,15 @@
 //! One pseudo-terminal per pane: child process, terminal emulator, scrollback.
 //!
 //! Output is read on a background thread into a channel; [`Pane::pump`] drains
-//! that channel into the emulator and never blocks.
+//! that channel into the emulator and never blocks. Input goes the other way
+//! through a thread and channel of its own, so [`Pane::send`] never does either.
 
 use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,9 @@ const READ_BUF: usize = 64 * 1024;
 /// Most bytes one `pump()` will feed the emulator, so a noisy pane can't
 /// starve the UI.
 const PUMP_BUDGET: usize = 4 * 1024 * 1024;
+/// Once this much input waits for a program that is not reading it, more is
+/// dropped, or one that only asks questions would grow the server for ever.
+const MAX_UNSENT: usize = 16 * 1024 * 1024;
 /// Images kept for the app to collect; past this the oldest is dropped. The
 /// app takes them every frame, so this only bounds a pane that draws while
 /// nobody is looking.
@@ -427,7 +431,10 @@ pub struct Pane {
     images: RefCell<Vec<Image>>,
     rx: Receiver<Vec<u8>>,
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    /// To the thread that writes to the child. See [`Pane::send`].
+    input: Sender<Vec<u8>>,
+    /// Bytes given to `input` and not yet written.
+    unsent: Arc<AtomicUsize>,
     child: RefCell<Box<dyn Child + Send + Sync>>,
     exit: Cell<Option<u32>>,
     /// `kill` already waited: signalling the group again could hit a pid the
@@ -551,7 +558,7 @@ impl Pane {
         master: Box<dyn MasterPty + Send>,
         child: Box<dyn Child + Send + Sync>,
     ) -> anyhow::Result<Pane> {
-        let writer = master.take_writer().context("pty writer")?;
+        let mut writer = master.take_writer().context("pty writer")?;
         let mut reader = master.try_clone_reader().context("pty reader")?;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -565,6 +572,17 @@ impl Pane {
                         }
                     }
                 }
+            }
+        });
+        let (input, queue) = mpsc::channel::<Vec<u8>>();
+        let unsent = Arc::new(AtomicUsize::new(0));
+        let left = unsent.clone();
+        std::thread::spawn(move || {
+            for bytes in queue {
+                if writer.write_all(&bytes).is_err() || writer.flush().is_err() {
+                    break;
+                }
+                left.fetch_sub(bytes.len(), Ordering::Relaxed);
             }
         });
         let (rows, cols) = parser.screen().size();
@@ -587,7 +605,8 @@ impl Pane {
             images_supported: true,
             rx,
             master,
-            writer,
+            input,
+            unsent,
             child: RefCell::new(child),
             exit: Cell::new(None),
             reaped: Cell::new(false),
@@ -615,15 +634,17 @@ impl Pane {
         });
     }
 
-    /// Write bytes to the child. After an I/O error, writes stop; the
-    /// already-buffered output still drains through [`Pane::pump`].
+    /// Write bytes to the child, in order, without waiting for it: a pty
+    /// holds little, and a write to one whose program is not reading blocks
+    /// until it does. After an I/O error, writes stop; the already-buffered
+    /// output still drains through [`Pane::pump`].
     pub fn send(&mut self, bytes: &[u8]) {
-        if self.disconnected {
+        if self.disconnected || self.unsent.load(Ordering::Relaxed) >= MAX_UNSENT {
             return;
         }
-        if self.writer.write_all(bytes).is_err() || self.writer.flush().is_err() {
-            self.disconnected = true;
-        }
+        self.unsent.fetch_add(bytes.len(), Ordering::Relaxed);
+        // The thread, and its end of the channel, go at the first error.
+        self.disconnected = self.input.send(bytes.to_vec()).is_err();
     }
 
     /// Feed pending child output into the emulator. True if anything changed.
@@ -1172,6 +1193,29 @@ mod tests {
             .screen()
             .contents()
             .contains("got:abc")));
+    }
+
+    #[test]
+    fn a_paste_to_a_program_that_is_not_reading_does_not_block() {
+        // Far more than a pty holds. `send` runs on the app's one thread, so
+        // waiting here for the program would freeze every other pane.
+        let mut p = pane(
+            "stty raw -echo; printf ready; sleep 2; printf 'got:%s' $(head -c 200000 | wc -c)",
+            40,
+            10,
+        );
+        assert!(pump_until(&mut p, |p| p
+            .screen()
+            .contents()
+            .contains("ready")));
+        let started = Instant::now();
+        p.send(&b"0123456789".repeat(20_000));
+        assert!(started.elapsed() < Duration::from_secs(1), "send blocked");
+        // And it is all there once the program gets round to it.
+        assert!(pump_until(&mut p, |p| p
+            .screen()
+            .contents()
+            .contains("got:200000")));
     }
 
     #[test]

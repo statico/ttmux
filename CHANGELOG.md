@@ -32,6 +32,8 @@
 - A client that attaches gets the cursor shape that the program asked for.
 - Making a pane narrower through the middle of a wide character no longer
   crashes the server when that line is next edited.
+- A large paste into a program that is not reading its input no longer freezes
+  every pane.
 
 ## 1.4.1 — 2026-12-23
 
