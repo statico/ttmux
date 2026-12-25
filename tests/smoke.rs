@@ -558,6 +558,37 @@ fn a_help_flag_after_a_double_dash_is_for_the_command_being_run() {
 }
 
 #[test]
+fn a_help_flag_inside_a_value_is_part_of_the_value() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))
+            .args(args)
+            .env("TTMUX_CONFIG", "/tmp/ttmux-cli-test.toml")
+            .env("TTMUX_SOCKET", "/tmp/ttmux-cli-test-nobody.sock")
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    // Exit 3 is "no session": the command got as far as looking for one.
+    for args in [
+        &[
+            "set-option",
+            "keys.ctrl+t |",
+            "command",
+            "split-window",
+            "-h",
+        ][..],
+        &["new-window", "df", "-h"],
+        &["send-keys", "-t", "%1", "ls", "Space", "-h", "Enter"],
+    ] {
+        assert_eq!(run(args), Some(3), "{args:?} printed help");
+    }
+    // In front of the value it still asks for help.
+    assert_eq!(run(&["new-window", "-d", "-h"]), Some(0));
+    assert_eq!(run(&["split-window", "-t", "%1", "--help"]), Some(0));
+}
+
+#[test]
 fn the_cli_answers_without_a_terminal() {
     let run = |args: &[&str]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_ttmux"))

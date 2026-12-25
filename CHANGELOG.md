@@ -133,6 +133,8 @@
   lines that it shows.
 - A program that sets a scroll region and prints without moving the cursor starts
   on the first row of the screen, as in tmux and xterm.
+- `-h` or `--help` inside a value no longer prints help in place of running the
+  command: `ttmux new-window df -h`, or `ttmux set-option KEY command split-window -h`.
 
 ## 1.4.1 — 2026-12-23
 

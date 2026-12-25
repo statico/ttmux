@@ -675,6 +675,21 @@ pub fn has_flag(verb: &str, name: &str) -> bool {
     })
 }
 
+/// How many of `words` come before the first that is neither a flag of
+/// `verb` nor the value of one.
+pub fn leading_flags(verb: &str, words: &[String]) -> usize {
+    let real = alias(verb).map_or(verb, |(real, _)| real);
+    let flags = spec(real).map_or(&[][..], |s| s.flags);
+    let mut n = 0;
+    while let Some(w) = words.get(n).filter(|w| w.starts_with('-') && *w != "--") {
+        let valued = flags
+            .iter()
+            .any(|f| f.arg.is_some() && (f.long == w || f.short == Some(w)));
+        n += if valued { 2 } else { 1 };
+    }
+    n.min(words.len())
+}
+
 /// The whole command list, grouped, for `ttmux --help`.
 pub fn usage() -> String {
     let mut out = String::from("scripting commands:\n");
