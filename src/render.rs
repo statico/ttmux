@@ -47,6 +47,13 @@ pub(crate) fn put_cell(buf: &mut Buffer, x: u16, y: u16, symbol: &str, style: St
             }
         }
     }
+    // Over the first half, the second goes too: drawing its empty cell would
+    // not move the terminal's cursor, and the next one would land on it.
+    if let Some(cell) = buf.cell_mut((x.saturating_add(1), y)) {
+        if cell.symbol().is_empty() && symbol.width() < 2 {
+            cell.set_symbol(" ");
+        }
+    }
     if let Some(cell) = buf.cell_mut((x, y)) {
         cell.reset();
         cell.set_symbol(symbol);
@@ -776,6 +783,25 @@ mod tests {
         assert!(
             sent.iter()
                 .any(|(x, y, c)| (*x, *y, c.symbol()) == (2, 1, "│")),
+            "{sent:?}"
+        );
+    }
+
+    /// The terminal draws nothing for an empty cell, so what follows one in
+    /// the same run lands a column too far left.
+    #[test]
+    fn a_box_over_the_first_half_of_a_wide_character_leaves_no_empty_cell() {
+        let mut p = vt100::Parser::new(3, 8, 0);
+        p.process("\r\nabcd世e".as_bytes());
+        let mut buf = buffer(8, 3);
+        draw_screen(&mut buf, Rect::new(0, 0, 8, 3), p.screen(), false);
+        let before = buf.clone();
+        let rect = Rect::new(0, 0, 5, 3);
+        draw_shadow(&mut buf, rect);
+        clear(&mut buf, rect, Style::new());
+        let sent = before.diff(&buf);
+        assert!(
+            sent.iter().all(|(_, _, c)| !c.symbol().is_empty()),
             "{sent:?}"
         );
     }

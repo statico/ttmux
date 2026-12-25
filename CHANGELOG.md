@@ -127,6 +127,8 @@
 - Double-click the title of a pane, or a tab in the status bar, to rename it.
 - `ttmux join-pane` with no `-t` in a script joins the window that the script runs
   in, not the one you are looking at.
+- Text beside a box that covers the first half of a wide character no longer moves
+  one column to the left.
 
 ## 1.4.1 — 2026-12-23
 
