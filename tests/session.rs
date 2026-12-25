@@ -288,3 +288,44 @@ fn a_client_that_stopped_reading_does_not_keep_the_server_alive() {
     assert!(!s.sock.exists(), "server waited on a client that is stuck");
     drop(c);
 }
+
+#[test]
+fn a_split_that_cannot_start_a_shell_keeps_the_session() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let s = Session::start();
+    let mut c = s.attach(100, 40);
+    c.wait_for_column(99);
+
+    // The shell goes away under a running session: a typo in the config, or
+    // an upgrade that moved it.
+    std::fs::write(
+        s.sock.with_file_name("config.toml"),
+        "[general]\nshell = \"/nonexistent/sh\"\n",
+    )
+    .unwrap();
+    let mut script = UnixStream::connect(&s.sock).unwrap();
+    script.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let reload = ClientMsg::Command {
+        argv: vec!["run".into(), "reload-config".into()],
+        pane: None,
+    };
+    proto::write_msg(&mut script, &reload).unwrap();
+    proto::read_msg::<_, ServerMsg>(&mut script).unwrap();
+
+    c.send(&ClientMsg::Input(Event::Key(KeyEvent::new(
+        KeyCode::Char('t'),
+        KeyModifiers::CONTROL,
+    ))));
+    c.send(&ClientMsg::Input(Event::Key(KeyEvent::from(
+        KeyCode::Char('v'),
+    ))));
+
+    // The pane that was there is still there, and still listens.
+    let proof = s.sock.with_file_name("proof");
+    c.type_line(&format!("touch {}", proof.display()));
+    let deadline = Instant::now() + TIMEOUT;
+    while !proof.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(proof.exists(), "a failed split ended the session");
+}

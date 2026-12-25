@@ -19,6 +19,8 @@
   `PPage`, and stacked modifiers such as `C-M-x`. Before, it typed them out.
 - `set-option` leaves a config file that it cannot read alone, and says so.
   Before, it wrote the defaults over it.
+- A key or click whose action fails shows a note. Before, it ended the session:
+  a split was enough if the shell in the config did not exist.
 
 ## 1.4.1 — 2026-12-23
 

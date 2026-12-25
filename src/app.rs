@@ -3186,9 +3186,16 @@ impl App {
             };
             if let Some(ev) = ev {
                 dirty |= match ev {
-                    Event::Key(k) => self.on_key(k)?,
+                    // An action that failed is worth a note, never the
+                    // session: every pane would go with it.
+                    Event::Key(k) => self.on_key(k).unwrap_or_else(|e| {
+                        self.note(format!("{e:#}"));
+                        true
+                    }),
                     Event::Mouse(m) => {
-                        self.on_mouse(m)?;
+                        if let Err(e) = self.on_mouse(m) {
+                            self.note(format!("{e:#}"));
+                        }
                         true
                     }
                     // Like typing: what lands on the screen is the pane's
