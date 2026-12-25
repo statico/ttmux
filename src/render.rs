@@ -177,7 +177,7 @@ fn truncate(s: &str, max: usize) -> String {
 }
 
 /// Draw a pane border around the *outer* `rect`, with an optional title and
-/// zoom marker.
+/// zoom marker. Returns the row and columns the title took, if it was drawn.
 pub fn draw_border(
     buf: &mut Buffer,
     rect: Rect,
@@ -186,7 +186,7 @@ pub fn draw_border(
     alert: bool,
     zoomed: bool,
     cfg: &Appearance,
-) {
+) -> Option<(u16, std::ops::Range<u16>)> {
     // Against `right()`/`bottom()` rather than `w`/`h`: both saturate, so a
     // rect starting near u16::MAX has less usable width than it claims, and
     // the corner arithmetic below would wrap.
@@ -194,7 +194,7 @@ pub fn draw_border(
         || rect.right() - rect.x < 2
         || rect.bottom() - rect.y < 2
     {
-        return;
+        return None;
     }
     let f = frame_chars(cfg.border_style);
     let style = border_style(focused, alert, cfg);
@@ -240,6 +240,8 @@ pub fn draw_border(
             put_str(buf, start, ey, ZOOM, style);
         }
     }
+    edge.filter(|_| title_end > x0 + 2)
+        .map(|ey| (ey, x0 + 2..title_end))
 }
 
 fn colour(c: vt100::Color) -> Color {

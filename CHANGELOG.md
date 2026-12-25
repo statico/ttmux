@@ -124,6 +124,7 @@
 - F13 to F20 reach the program in the pane, and `send-keys S-Tab` sends shift+tab.
 - `list-panes -F` knows `#{window_name}` and `#{window_active}`.
 - The `set-option` example in the help uses the real option name.
+- Double-click the title of a pane, or a tab in the status bar, to rename it.
 
 ## 1.4.1 — 2026-12-23
 

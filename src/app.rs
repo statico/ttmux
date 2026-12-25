@@ -52,6 +52,8 @@ const BUSY_FOR: Duration = Duration::from_millis(400);
 /// How often a copy-mode drag held past a pane's edge scrolls a line, tmux's
 /// rate.
 const DRAG_SCROLL_EVERY: Duration = Duration::from_millis(50);
+/// The longest time between the two presses of a double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How often to repeat the progress bar that is showing.
 const PROGRESS_AGAIN: Duration = Duration::from_secs(5);
 /// The least time between two agent bells passed to the outer terminal.
@@ -376,6 +378,10 @@ pub struct App {
     tab_hits: Vec<(usize, u16, std::ops::Range<u16>)>,
     /// The tab held down by the mouse, which a drag moves along the bar.
     tab_grab: Option<usize>,
+    /// Hitboxes of the pane titles in the last frame.
+    title_hits: Vec<(PaneId, u16, std::ops::Range<u16>)>,
+    /// The title or tab last pressed, for a second press to rename.
+    title_click: Option<(Rename, Instant)>,
     area: Rect,
     session: String,
     /// Whether the last frame emitted any graphics, so a frame with none
@@ -523,6 +529,8 @@ impl App {
             message: None,
             tab_hits: vec![],
             tab_grab: None,
+            title_hits: vec![],
+            title_click: None,
             area,
             session: std::env::var("TTMUX_SESSION").unwrap_or_else(|_| "main".into()),
             caller: None,
@@ -2969,6 +2977,21 @@ impl App {
         self.tab_grab = Some(to);
     }
 
+    /// What a double click at (x, y) renames: the tab or the pane whose title
+    /// the last frame drew there.
+    fn title_at(&self, x: u16, y: u16) -> Option<Rename> {
+        let at = |row: u16, r: &std::ops::Range<u16>| row == y && r.contains(&x);
+        if let Some((i, ..)) = self.tab_hits.iter().find(|(_, row, r)| at(*row, r)) {
+            return self.tabs.get(*i).map(|t| Rename::Tab(t.focus));
+        }
+        // A float can cover the title of the pane under it.
+        let id = self.tabs[self.tab].layout.pane_at(x, y)?;
+        self.title_hits
+            .iter()
+            .any(|(p, row, r)| *p == id && at(*row, r))
+            .then_some(Rename::Pane(id))
+    }
+
     /// What letting go of the dragged pane at (x, y) would do, when that is
     /// on a status row that lists tabs.
     fn tab_drop(&self, x: u16, y: u16) -> Option<TabDrop> {
@@ -3040,6 +3063,15 @@ impl App {
             }
         }
 
+        // A title that moves, or is let go of elsewhere, was not clicked.
+        let off = |c: &(Rename, Instant)| self.title_at(x, y) != Some(c.0);
+        if matches!(ev.kind, MouseEventKind::Drag(_))
+            || matches!(ev.kind, MouseEventKind::Up(_))
+                && self.title_click.as_ref().is_some_and(off)
+        {
+            self.title_click = None;
+        }
+
         // A held tab follows the pointer along the bar until let go,
         // wherever the pointer wanders.
         if let Some(g) = self.tab_grab {
@@ -3049,6 +3081,20 @@ impl App {
                 _ => {}
             }
             return Ok(());
+        }
+
+        if let MouseEventKind::Down(MouseButton::Left) = ev.kind {
+            let title = self.title_at(x, y);
+            match (title, self.title_click.take()) {
+                (Some(t), Some((last, at))) if t == last && at.elapsed() < DOUBLE_CLICK => {
+                    // The first press put the focus on it.
+                    return self.dispatch(match t {
+                        Rename::Pane(_) => Action::RenamePane,
+                        _ => Action::RenameTab,
+                    });
+                }
+                _ => self.title_click = title.map(|t| (t, Instant::now())),
+            }
         }
 
         // Status rows: press a tab to select and grab it. A drag or a release
@@ -3563,6 +3609,7 @@ impl App {
         }
         let mut cursor: Option<(u16, u16)> = None;
         let mut hits = vec![];
+        let mut titles = vec![];
         let mut places: Vec<(PaneId, Rect)> = vec![];
 
         // The cell diff and the image replay are two separate writes, so the
@@ -3614,7 +3661,7 @@ impl App {
                     if ap.border_style == BorderStyle::Divider {
                         ap.border_style = BorderStyle::Square;
                     }
-                    render::draw_border(
+                    let title = render::draw_border(
                         buf,
                         framed,
                         &self.pane_label(slot),
@@ -3623,6 +3670,7 @@ impl App {
                         zoomed && focused,
                         &ap,
                     );
+                    titles.extend(title.map(|(row, cols)| (id, row, cols)));
                 }
                 render::draw_screen(
                     buf,
@@ -3803,6 +3851,7 @@ impl App {
         host.passthrough(b"\x1b[?2026l")?;
         replayed?;
         self.tab_hits = hits;
+        self.title_hits = titles;
         Ok(())
     }
 
@@ -4488,7 +4537,7 @@ fn word_motion(pane: &mut Pane, at: (isize, u16), key: char) -> (isize, u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::General;
+    use crate::config::{General, TitlePosition};
     use crossterm::event::KeyModifiers;
     use ratatui::backend::TestBackend;
 
@@ -6095,6 +6144,110 @@ mod tests {
         assert!(out.contains(&last), "not clamped to the last row: {out:?}");
         // The host cursor the frame set has to survive the replay.
         assert!(out.contains('\u{1b}') && out.contains("\x1b7") && out.contains("\x1b8"));
+    }
+
+    fn click(a: &mut App, x: u16, y: u16) {
+        mouse_at(a, MouseEventKind::Down(MouseButton::Left), x, y);
+        mouse_at(a, RELEASE, x, y);
+    }
+
+    fn renaming(a: &App) -> Option<Rename> {
+        match &a.overlay {
+            Overlay::Prompt { target, .. } => Some(*target),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_double_click_on_a_pane_title_opens_its_rename_prompt() {
+        for (zoomed, float, at) in [
+            (false, false, TitlePosition::Top),
+            (false, false, TitlePosition::Bottom),
+            (false, true, TitlePosition::Top),
+            (true, false, TitlePosition::Top),
+        ] {
+            let what = format!("zoomed {zoomed}, float {float}, {at:?}");
+            let mut a = app();
+            a.cfg.appearance.title_position = at;
+            a.dispatch(Action::Split(Dir::Right)).unwrap();
+            let id = a.focus();
+            if float {
+                a.dispatch(Action::ToggleFloat).unwrap();
+            }
+            if zoomed {
+                a.dispatch(Action::ToggleZoom).unwrap();
+            }
+            let title = "a title much longer than twelve";
+            a.slots.get_mut(&id).unwrap().pane.title_override = Some(title.into());
+            let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            a.draw(&mut term, &mut FakeHost::default()).unwrap();
+            if !zoomed {
+                a.dispatch(Action::Focus(Dir::Left)).unwrap();
+                assert_ne!(a.focus(), id, "{what}");
+            }
+            let r = a.tabs[0].layout.rect_of(id).unwrap();
+            let y = match at {
+                TitlePosition::Bottom => r.bottom() - 1,
+                _ => r.y,
+            };
+            // Past the part of a title that a drag can grab.
+            let x = r.x + 20;
+            click(&mut a, x, y);
+            assert_eq!(renaming(&a), None, "{what}: one click only focuses");
+            click(&mut a, x, y);
+            assert_eq!(renaming(&a), Some(Rename::Pane(id)), "{what}");
+            assert_eq!(a.focus(), id, "{what}");
+            assert!(!a.tabs[0].layout.dragging(), "{what}: the pane is held");
+        }
+    }
+
+    #[test]
+    fn a_double_click_on_a_tab_opens_its_rename_prompt() {
+        let (mut a, _, _) = app_holding_a_pane();
+        mouse_at(&mut a, RELEASE, 40, 10);
+        let (_, row, r) = a.tab_hits[1].clone();
+        click(&mut a, r.start + 1, row);
+        assert_eq!((a.tab, renaming(&a)), (1, None));
+        click(&mut a, r.start + 1, row);
+        assert_eq!(renaming(&a), Some(Rename::Tab(a.focus())));
+        assert_eq!((a.tab, a.tab_grab), (1, None));
+    }
+
+    #[test]
+    fn two_clicks_that_are_not_a_double_click_rename_nothing() {
+        let (mut a, _, _) = app_holding_a_pane();
+        mouse_at(&mut a, RELEASE, 40, 10);
+        let (_, row, one) = a.tab_hits[1].clone();
+        let two = a.tab_hits[2].2.start + 1;
+        let one = one.start + 1;
+
+        click(&mut a, one, row);
+        click(&mut a, two, row);
+        assert_eq!(renaming(&a), None, "two tabs");
+
+        click(&mut a, 5, 10);
+        click(&mut a, two, row);
+        assert_eq!(renaming(&a), None, "a click in a pane between them");
+
+        click(&mut a, one, row);
+        std::thread::sleep(DOUBLE_CLICK);
+        click(&mut a, one, row);
+        assert_eq!(renaming(&a), None, "too slow");
+
+        // The tab is dragged away and back, then pressed again.
+        click(&mut a, two, row);
+        mouse_at(&mut a, MouseEventKind::Down(MouseButton::Left), one, row);
+        mouse_at(&mut a, MouseEventKind::Drag(MouseButton::Left), one, row);
+        mouse_at(&mut a, RELEASE, one, row);
+        click(&mut a, one, row);
+        assert_eq!(renaming(&a), None, "a drag, then a click");
+
+        // The rest of a pane's top line is not its title.
+        a.select_tab(0);
+        let r = a.tabs[0].layout.rect_of(a.focus()).unwrap();
+        click(&mut a, r.right() - 3, r.y);
+        click(&mut a, r.right() - 3, r.y);
+        assert_eq!(renaming(&a), None, "the line past the title");
     }
 
     #[test]

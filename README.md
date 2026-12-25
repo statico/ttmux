@@ -201,6 +201,8 @@ In tiling mode, drag the line between two panes to resize them. Drag a pane
 by its title onto the side of another pane to move it there. Drag a tab
 along the status bar to change the order of the tabs.
 
+Double-click the title of a pane, or a tab in the status bar, to rename it.
+
 In both modes, drag a pane by its title onto a tab in the status bar to move
 it into that tab. Drop it between two tabs, where a `|` shows, to give it a
 new tab there.
