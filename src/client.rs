@@ -340,6 +340,8 @@ fn paint_loop(sock: &mut UnixStream) -> Result<()> {
                 }
                 greeted = true;
             }
+            // Before the greeting too: a version mismatch is said this way.
+            ServerMsg::Error(e) => bail!("{e}"),
             _ if !greeted => bail!("server did not say hello"),
             ServerMsg::Draw(cells) => {
                 let cells: Vec<(u16, u16, Cell)> = cells
@@ -373,7 +375,6 @@ fn paint_loop(sock: &mut UnixStream) -> Result<()> {
                 out.flush()?;
             }
             ServerMsg::Bye(_) => return Ok(()),
-            ServerMsg::Error(e) => bail!("{e}"),
             // Only a one-shot command connection gets one of these, and it
             // never runs the paint loop.
             ServerMsg::Reply { .. } => {}
@@ -461,6 +462,15 @@ pub fn kill(session: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_that_turns_the_client_away_gets_to_say_why() {
+        let (mut server, mut client) = UnixStream::pair().unwrap();
+        // How a server answers the hello of another protocol version.
+        let why = "client speaks protocol 1, this server speaks 2";
+        proto::write_msg(&mut server, &ServerMsg::Error(why.into())).unwrap();
+        assert_eq!(paint_loop(&mut client).unwrap_err().to_string(), why);
+    }
 
     #[test]
     fn colour_replies_are_read_either_way_they_end() {

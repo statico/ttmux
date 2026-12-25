@@ -106,6 +106,8 @@
 - Keys that you type while a client attaches reach the pane. Arrow keys and pastes
   in that half second are still lost.
 - A key binding on `shift+tab` or `backtab` works.
+- A client that the server turns away says why, such as a protocol mismatch, and
+  not "server did not say hello".
 
 ## 1.4.1 — 2026-12-23
 
