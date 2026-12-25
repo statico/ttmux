@@ -365,7 +365,7 @@ impl Session<'_> {
         };
         let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
-        *stdin.lock().unwrap() = child.stdin.take();
+        let mut mine = child.stdin.take().unwrap();
         *ssh.lock().unwrap() = Some(child);
         // The last thing ssh said, which is the reason when it fails.
         let said = Arc::new(Mutex::new(String::new()));
@@ -415,9 +415,13 @@ impl Session<'_> {
                 Ok(_) => {}
             }
         }
-        let _ = self.link.send(ClientMsg::Mirror {
+        // The far server takes the first message for a handshake, so nothing
+        // the panes send may go ahead of this one.
+        let hello = ClientMsg::Mirror {
             proto: proto::PROTOCOL,
-        });
+        };
+        let _ = proto::write_msg(&mut mine, &hello);
+        *stdin.lock().unwrap() = Some(mine);
 
         let mut got_tree = false;
         loop {

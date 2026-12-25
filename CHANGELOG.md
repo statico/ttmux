@@ -27,6 +27,8 @@
   catches up.
 - Several `ttmux` commands started at the same moment share one server. Before,
   they could leave behind a server that nothing could reach.
+- A split made while `ttmux connect` is reconnecting no longer breaks the
+  connection.
 
 ## 1.4.1 — 2026-12-23
 

@@ -254,3 +254,47 @@ fn opening_a_file_from_a_remote_pane_opens_it_over_there() {
         s.contains("opened-there")
     });
 }
+
+#[test]
+fn a_split_while_the_link_is_coming_back_does_not_break_it() {
+    let path = std::env::var("PATH").unwrap();
+    let far = Session::start(path);
+    let bin = tempfile::tempdir().unwrap();
+    let near = Session::start(fake_ssh(bin.path(), &far.sock));
+
+    assert!(near.run(&["connect", "farhost"]).status.success());
+    near.wait_for(&["list-windows"], |w| w.lines().count() == 2);
+    let id = near
+        .out(&["list-panes", "-a", "-F", "#{window} #{id}"])
+        .lines()
+        .find_map(|l| l.strip_prefix("2 ").map(str::to_string))
+        .expect("no pane in the remote window");
+
+    // From here on ssh takes a while to get through, and says it has begun.
+    let ssh = bin.path().join("ssh");
+    let dialing = bin.path().join("dialing");
+    let script = std::fs::read_to_string(&ssh).unwrap().replacen(
+        "\n",
+        &format!("\ntouch '{}'; sleep 2\n", dialing.display()),
+        1,
+    );
+    std::fs::write(&ssh, script).unwrap();
+    assert!(far.run(&["upgrade"]).status.success());
+    let deadline = Instant::now() + TIMEOUT;
+    while !dialing.exists() {
+        assert!(Instant::now() < deadline, "no reconnect");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    near.run(&["split-window", "-t", &id]);
+
+    let log = near.sock.with_extension("log");
+    let log = loop {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        if text.matches("farhost: connected").count() == 2 {
+            break text;
+        }
+        assert!(Instant::now() < deadline, "never came back: {text}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(log.matches("retrying").count(), 1, "{log}");
+}
