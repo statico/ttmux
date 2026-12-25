@@ -408,14 +408,14 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
     };
     let mut out = stream;
 
-    let (cols, rows, _term) = match proto::read_msg::<_, ClientMsg>(&mut rd) {
+    let (cols, rows, env) = match proto::read_msg::<_, ClientMsg>(&mut rd) {
         Ok(Some(ClientMsg::Hello {
             proto: v,
             cols,
             rows,
-            term,
             colours,
             env,
+            ..
         })) => {
             if colours.is_some() {
                 *hub.colours.lock().unwrap() = colours;
@@ -429,8 +429,7 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
                 let _ = proto::write_msg(&mut out, &ServerMsg::Bye(why));
                 return;
             }
-            *hub.env.lock().unwrap() = Some(env);
-            (cols.max(1), rows.max(1), term)
+            (cols.max(1), rows.max(1), env)
         }
         // `kill-server` is a one-shot command, not a view: it does not need
         // a terminal and so never says hello.
@@ -505,6 +504,9 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
         hub.resize_locked(&mut st);
         id
     };
+    // Only now that the client is listening: this is also how the app learns
+    // that there is a new one to send the cursor's shape to.
+    *hub.env.lock().unwrap() = Some(env);
     {
         let inner = hub.clone();
         let mut out = Patient {

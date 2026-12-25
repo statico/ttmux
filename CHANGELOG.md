@@ -29,6 +29,7 @@
   they could leave behind a server that nothing could reach.
 - A split made while `ttmux connect` is reconnecting no longer breaks the
   connection.
+- A client that attaches gets the cursor shape that the program asked for.
 
 ## 1.4.1 — 2026-12-23
 

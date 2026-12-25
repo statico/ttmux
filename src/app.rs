@@ -3234,6 +3234,10 @@ impl App {
             }
 
             if let Some(env) = host.env() {
+                // A client has just attached and does not know the shape: no
+                // program can ask for this one, so the next draw sends it.
+                self.cursor_shape = u16::MAX;
+                dirty = true;
                 // Filtered here, against this session's own config: a client
                 // is not the authority on what a pane's environment may be.
                 self.env = self

@@ -401,3 +401,30 @@ fn starting_a_session_many_times_at_once_makes_one_server() {
         assert_eq!((pids.len(), failed), (1, 0), "(servers, failed starts)");
     }
 }
+
+#[test]
+fn a_new_client_gets_the_cursor_shape_the_program_asked_for() {
+    fn wait_for_bar(c: &mut Client) {
+        let deadline = Instant::now() + TIMEOUT;
+        while Instant::now() < deadline {
+            if let Some(ServerMsg::Passthrough(b)) = c.recv() {
+                if b == b"\x1b[6 q" {
+                    return;
+                }
+            }
+        }
+        panic!("the cursor never became a bar");
+    }
+    let s = Session::start();
+    let mut a = s.attach(100, 40);
+    a.wait_for_column(99);
+    // As neovim does on entering insert mode.
+    a.type_line("printf '\\033[6 q'");
+    wait_for_bar(&mut a);
+    a.send(&ClientMsg::Detach);
+    drop(a);
+
+    // Same size, so nothing else about the screen has to change.
+    let mut b = s.attach(100, 40);
+    wait_for_bar(&mut b);
+}
