@@ -295,6 +295,26 @@ fn a_client_that_stopped_reading_does_not_keep_the_server_alive() {
 }
 
 #[test]
+fn a_client_on_a_slow_link_does_not_keep_the_server_alive() {
+    let s = Session::start();
+    let mut c = s.attach(200, 50);
+    c.wait_for_column(199);
+    c.type_line(&format!("n=100000; {CHURN}"));
+    // Long enough for its queue to fill.
+    std::thread::sleep(Duration::from_secs(6));
+
+    let mut kill = UnixStream::connect(&s.sock).unwrap();
+    proto::write_msg(&mut kill, &ClientMsg::KillServer).unwrap();
+    // It still reads, a frame now and then, so no write to it times out.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.sock.exists() && Instant::now() < deadline {
+        c.recv();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(!s.sock.exists(), "server waited for the whole queue");
+}
+
+#[test]
 fn a_split_that_cannot_start_a_shell_keeps_the_session() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let s = Session::start();

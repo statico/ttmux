@@ -545,6 +545,12 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
                         }
                     }
                 };
+                // On the way out only the goodbye matters. Shutdown joins
+                // this thread, and must not wait for a slow link to take
+                // every frame it is behind.
+                if inner.kill.load(Ordering::SeqCst) && !matches!(msg, ServerMsg::Bye(_)) {
+                    continue;
+                }
                 if !send(&msg) {
                     break;
                 }

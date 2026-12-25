@@ -113,6 +113,7 @@
 - `set-option` takes a number for an option that is text, such as the color `42`.
 - A command whose output goes to a program that stops early, such as
   `ttmux ls | head -1`, no longer panics.
+- A session ends at once when one of its clients is on a slow link.
 
 ## 1.4.1 — 2026-12-23
 
