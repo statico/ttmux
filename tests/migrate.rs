@@ -22,9 +22,13 @@ struct Session {
 
 impl Session {
     fn start() -> Session {
+        Session::start_named(|_| "s.sock".into())
+    }
+
+    fn start_named(name: impl Fn(&std::path::Path) -> String) -> Session {
         let dir = tempfile::tempdir().unwrap();
         let s = Session {
-            sock: dir.path().join("s.sock"),
+            sock: dir.path().join(name(dir.path())),
             cfg: dir.path().join("nonexistent.toml"),
             _dir: dir,
         };
@@ -135,6 +139,41 @@ fn upgrade_keeps_the_shell_and_its_screen() {
     // The same shell, not a new one: only it knows $MARKER.
     s.keys("echo \"[$MARKER]\"");
     s.wait_for("[survivor]");
+}
+
+#[test]
+fn a_session_whose_name_only_just_fits_can_be_upgraded() {
+    // A socket path has room for about 100 bytes on macOS.
+    let room = 100;
+    let s = Session::start_named(|dir| "s".repeat(room - dir.as_os_str().len() - 1));
+    s.upgrade();
+}
+
+#[test]
+fn a_session_may_have_new_in_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let socks = dir
+        .path()
+        .join(format!("ttmux-{}", unsafe { libc::getuid() }));
+    std::fs::create_dir(&socks).unwrap();
+    let bind = |name: &str| std::os::unix::net::UnixListener::bind(socks.join(name)).unwrap();
+    let _session = bind("app.new.ui");
+    let _handover = bind(
+        ttmux::migrate::pending_path(&socks.join("x"))
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap(),
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_ttmux"))
+        .arg("ls")
+        .env("XDG_RUNTIME_DIR", dir.path())
+        .env_remove("TTMUX_SOCKET")
+        .env_remove("TTMUX_SESSION")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.starts_with("app.new.ui"), "{out:?}");
+    assert_eq!(out.lines().count(), 1, "{out:?}");
 }
 
 #[test]

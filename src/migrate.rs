@@ -337,9 +337,8 @@ pub fn describe(path: &Path) -> Option<(String, u32)> {
 }
 
 /// Where a server being adopted puts its socket until it is ready to be the
-/// session. Unique per client, so two upgrades at once cannot collide.
+/// session. Unique per client, so two upgrades at once cannot collide. Not
+/// named for the session: a socket path that only just fits has no room.
 pub fn pending_path(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(format!(".new.{}", std::process::id()));
-    PathBuf::from(name)
+    path.with_file_name(format!(".new.{}", std::process::id()))
 }

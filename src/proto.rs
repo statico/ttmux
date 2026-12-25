@@ -299,9 +299,9 @@ pub fn list_sessions() -> Vec<(String, PathBuf)> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            // `<session>.new.<pid>` while a handover runs. Logs are not
-            // sockets, which the check below catches.
-            if name.contains(".new.") {
+            // `.new.<pid>` while a handover runs. Logs are not sockets, which
+            // the check below catches.
+            if name.starts_with(".new.") {
                 return None;
             }
             if !e.file_type().ok()?.is_socket() {

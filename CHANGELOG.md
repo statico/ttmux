@@ -115,6 +115,8 @@
   `ttmux ls | head -1`, no longer panics.
 - A session ends at once when one of its clients is on a slow link.
 - A window that you resize while a client attaches is filled.
+- `ttmux ls` lists a session with `.new.` in its name, and `ttmux upgrade` works
+  with a session name that is almost too long.
 
 ## 1.4.1 — 2026-12-23
 
