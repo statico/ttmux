@@ -943,9 +943,19 @@ impl Pane {
             let back = (-line).max(0) as usize;
             self.parser.screen_mut().set_scrollback(back);
             let row = (line + back as isize) as u16;
-            let start = if line == from.0 { from.1 } else { 0 };
             let end = if line == to.0 { to.1 + 1 } else { self.cols };
             let screen = self.parser.screen();
+            let start = match from.1 {
+                _ if line != from.0 => 0,
+                // The second half of a wide character: take all of it.
+                c if screen
+                    .cell(row, c)
+                    .is_some_and(|c| c.is_wide_continuation()) =>
+                {
+                    c - 1
+                }
+                c => c,
+            };
             let text = screen
                 .rows(start, end.saturating_sub(start))
                 .nth(row.into())

@@ -48,6 +48,8 @@
   typed into the pane underneath, where a newline would run it.
 - When the tabs do not fit in the middle of the status bar, they scroll to show
   the active one. Before, all of them disappeared.
+- A selection that starts on the right half of a wide character copies that
+  character.
 
 ## 1.4.1 — 2026-12-23
 

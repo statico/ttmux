@@ -5243,6 +5243,20 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_that_starts_on_half_a_wide_character_copies_all_of_it() {
+        let mut a = app_running("printf '日本語'; sleep 60");
+        assert!(pump_until(&mut a, |a| a.slots[&a.focus()]
+            .pane
+            .screen()
+            .contents()
+            .contains("語")));
+        let id = a.focus();
+        let pane = &mut a.slots.get_mut(&id).unwrap().pane;
+        assert_eq!(pane.text_between((0, 3), (0, 5)), "本語");
+        assert_eq!(pane.text_between((0, 0), (0, 2)), "日本");
+    }
+
+    #[test]
     fn a_backend_that_shrank_behind_the_app_does_not_draw_past_the_buffer() {
         let mut a = app();
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
