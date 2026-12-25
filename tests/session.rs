@@ -121,6 +121,14 @@ impl Client {
         panic!("nothing was ever drawn at column {x}");
     }
 
+    fn type_line(&mut self, line: &str) {
+        use crossterm::event::{Event, KeyCode, KeyEvent};
+        let keys = line.chars().map(KeyCode::Char).chain([KeyCode::Enter]);
+        for k in keys {
+            self.send(&ClientMsg::Input(Event::Key(KeyEvent::from(k))));
+        }
+    }
+
     fn wait_for_clear(&mut self) {
         let deadline = Instant::now() + TIMEOUT;
         while Instant::now() < deadline {
@@ -231,4 +239,52 @@ fn kill_server_takes_the_socket_with_it() {
     }
     assert!(!proto::is_live(&s.sock), "server outlived kill-server");
     assert!(!s.sock.exists(), "socket file was left behind");
+}
+
+/// Repaints the whole screen 20 times a second, `$n` times over. A client
+/// that is not reading has a full socket buffer almost at once.
+const CHURN: &str =
+    "i=0; while [ $i -lt $n ]; do seq $i $((i+900)) | tr '\\n' ' '; sleep 0.05; i=$((i+1)); done";
+
+#[test]
+fn a_client_that_stops_reading_for_a_while_is_kept() {
+    use crossterm::event::Event;
+    let s = Session::start();
+    let mut c = s.attach(200, 50);
+    c.wait_for_column(199);
+    c.type_line(&format!("n=100000; {CHURN}"));
+
+    // A stalled terminal. Longer than any write timeout on the server.
+    std::thread::sleep(Duration::from_secs(6));
+
+    // Every frame is whole, including the one the stall cut in two...
+    let mut repaints = 0;
+    while repaints < 10 {
+        match c.recv() {
+            // The echo of the typed line is small frames; skip those.
+            Some(ServerMsg::Draw(cells)) if cells.len() > 1000 => repaints += 1,
+            Some(_) => {}
+            None => panic!("the server hung up"),
+        }
+    }
+    // ...and the session still listens to this client.
+    c.send(&ClientMsg::Input(Event::Resize(80, 30)));
+    c.wait_for_clear();
+}
+
+#[test]
+fn a_client_that_stopped_reading_does_not_keep_the_server_alive() {
+    let s = Session::start();
+    let mut c = s.attach(200, 50);
+    c.wait_for_column(199);
+    // The shell exits by itself, so this is the session ending rather than
+    // `kill-server`.
+    c.type_line(&format!("n=40; {CHURN}; exit"));
+
+    let deadline = Instant::now() + TIMEOUT;
+    while s.sock.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!s.sock.exists(), "server waited on a client that is stuck");
+    drop(c);
 }

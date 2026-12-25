@@ -6,7 +6,7 @@
 //! and moves the session itself into a new server -- see [`crate::migrate`].
 
 use std::fs;
-use std::io;
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -84,6 +84,7 @@ struct Hub {
     /// Scripted commands on their way to the app thread, which picks them up
     /// on its next pass round the loop.
     jobs: Sender<ScriptJob>,
+    /// The server is on its way out.
     kill: AtomicBool,
     /// Colours the last client to say hello reported, for the app to take.
     colours: Mutex<Option<(String, String)>>,
@@ -364,6 +365,34 @@ fn accept_loop(listener: UnixListener, hub: Arc<Hub>) {
     }
 }
 
+/// A client's socket, which waits out a client that has stopped reading.
+///
+/// A terminal that stalls is not gone, and giving up on it part way through a
+/// frame leaves it a truncated one. Its queue fills meanwhile, and `catch_up`
+/// has the rest. Only a server on its way out gives up, after one write
+/// timeout: shutdown joins the writers, and must not wait on a stuck client.
+struct Patient {
+    sock: UnixStream,
+    hub: Arc<Hub>,
+}
+
+impl Write for Patient {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        loop {
+            match self.sock.write(buf) {
+                Err(e)
+                    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+                        && !self.hub.kill.load(Ordering::SeqCst) => {}
+                done => return done,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.sock.flush()
+    }
+}
+
 fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
@@ -437,9 +466,8 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
         _ => return,
     };
     let _ = rd.set_read_timeout(None);
-    // A client that stops reading must not wedge the writer: the queue fills,
-    // the socket buffer fills, and then shutdown waits on a thread that is
-    // blocked forever. A client this far behind is gone.
+    // How often a writer stuck on a client that is not reading looks up to
+    // see whether the server is exiting. See `Patient`.
     let _ = out.set_write_timeout(Some(Duration::from_secs(2)));
 
     let (tx, rx) = mpsc::sync_channel(QUEUE);
@@ -473,12 +501,19 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
     };
     {
         let inner = hub.clone();
+        let mut out = Patient {
+            sock: out,
+            hub: hub.clone(),
+        };
         let writer = thread::spawn(move || {
             let mut send = |msg: &ServerMsg| match proto::write_msg(&mut out, msg) {
                 // Too big to send is checked before anything is written:
                 // lose the message, not the client.
-                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => true,
-                Err(_) => false,
+                Err(e) if e.kind() == ErrorKind::InvalidData => true,
+                Err(e) => {
+                    crate::log(format!("client {id} dropped: {e}"));
+                    false
+                }
                 Ok(()) => true,
             };
             'write: loop {
@@ -510,7 +545,7 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
             // The reader holds the socket open too. Close it, so a client
             // this server has stopped writing to hears so, and does not sit
             // on its last frame with its keys still going to the panes.
-            let _ = out.shutdown(std::net::Shutdown::Both);
+            let _ = out.sock.shutdown(std::net::Shutdown::Both);
         });
         hub.state.lock().unwrap().writers.push(writer);
     }
@@ -985,6 +1020,9 @@ fn run(listener: UnixListener, adopt: Option<Adoption>) -> Result<()> {
     } else {
         drop(app);
     }
+    // Also when the session ended by itself: it tells the writers to stop
+    // waiting on clients that are not reading.
+    hub.kill.store(true, Ordering::SeqCst);
     hub.detach_all("server exiting");
     // `detach_all` dropped every sender, so each writer ends once it has
     // drained. Joining outside the lock, because the writers take it on the

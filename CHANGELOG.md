@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A terminal that stops reading for a few seconds stays attached, and gets
+  one repaint when it reads again. Before, the server closed the connection
+  after 2 seconds, and the client quit with `truncated frame`.
+- The session log says when the server drops a client, and why.
+
 ## 1.4.1 — 2026-12-23
 
 - Drag a pane by its title onto a tab in the status bar to move it into that
