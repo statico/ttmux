@@ -196,7 +196,14 @@ mod tests {
             "\"; touch ran; \"",
         ] {
             let path = Path::new("/d").join(format!("a b{name}.md"));
-            for template in ["\"{}\"", "'{}'", "{}", "\"--file={}\"", "\"$(echo {})\""] {
+            for template in [
+                "\"{}\"",
+                "'{}'",
+                "{}",
+                "\"--file={}\"",
+                "\"$(echo {})\"",
+                "{} \"{} x\"",
+            ] {
                 let cfg = Open {
                     commands: [(".md".to_string(), format!("printf %s {template}"))].into(),
                     ..Default::default()
