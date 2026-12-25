@@ -159,6 +159,24 @@ fn extended_sgr_is_kept_on_the_cell() {
 }
 
 #[test]
+fn a_huge_count_does_no_more_than_fill_the_screen() {
+    // Every pane waits while one of these is worked out.
+    let start = std::time::Instant::now();
+    for seq in ["\x1b[65535@", "\x1b[65535L", "\x1b[65535T"] {
+        let mut p = Parser::new(50, 200, 100);
+        p.process(b"text\r");
+        p.process(seq.repeat(5).as_bytes());
+        assert_eq!(p.screen().contents(), "", "{seq:?}");
+    }
+    assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
+    // Scrolling a region away leaves its own lines in history, no blank ones.
+    let mut p = screen("1\r\n2\r\n3\r\n4\r\n5\x1b[1;2r\x1b[99S");
+    assert_eq!(p.screen().history(), ["1", "2"]);
+    p.process(b"\x1b[r");
+    assert_eq!(p.screen().contents(), "\n\n3\n4\n5");
+}
+
+#[test]
 fn text_wraps_on_tiny_screens() {
     // A one-row pane: wrapping scrolls the row just written away. Issue #2.
     let mut p = Parser::new(1, 5, 10);

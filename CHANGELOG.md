@@ -99,6 +99,8 @@
   character of a full line.
 - Inserting or deleting lines outside the scroll region no longer moves the lines
   inside it.
+- An escape sequence with a huge count no longer stalls the session or adds blank
+  lines to the scrollback.
 
 ## 1.4.1 — 2026-12-23
 

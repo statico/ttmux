@@ -10,6 +10,8 @@ can fix what its panes run into. Changes from upstream:
 - `CSI L`, `CSI M` and `ESC M` scroll nothing while the cursor is outside
   the scroll region, as in xterm.
 - `CSI 3 J` clears the scrollback.
+- `CSI @`, `L`, `S` and `T` stop at the size of the line or scroll region,
+  so a huge count takes no time and `S` adds no blank rows to the scrollback.
 - `Screen::scrolled_off` counts the rows that have left the top of the
   screen, so copy mode can hold a selection on its text.
 - A screen made shorter keeps the cursor's row and the text above it: what
