@@ -135,6 +135,15 @@ fn line_moves_outside_the_scroll_region_do_nothing() {
 }
 
 #[test]
+fn setting_a_scroll_region_homes_the_cursor() {
+    let mut p = screen("\x1b[2;4rtop");
+    assert_eq!(p.screen().contents(), "top");
+    // In origin mode, home is the first row of the region.
+    p.process(b"\x1b[?6h\x1b[2;4rhere");
+    assert_eq!(p.screen().contents(), "top\nhere");
+}
+
+#[test]
 fn extended_sgr_is_kept_on_the_cell() {
     let p =
         screen("\x1b[4:3;58:2::255:0:0;9;5;8mA\x1b[4:0;59;29;25;28;21mB\x1b[38:2::1:2:3;48;5;7mC");

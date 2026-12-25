@@ -9,6 +9,8 @@ can fix what its panes run into. Changes from upstream:
   as in xterm, so apps that pin a footer with DECSTBM keep their history.
 - `CSI L`, `CSI M` and `ESC M` scroll nothing while the cursor is outside
   the scroll region, as in xterm.
+- `CSI r` moves the cursor to the first row of the screen, and to that of the
+  region only in origin mode, as in xterm.
 - `CSI 3 J` clears the scrollback.
 - `CSI @`, `L`, `S` and `T` stop at the size of the line or scroll region,
   so a huge count takes no time and `S` adds no blank rows to the scrollback.

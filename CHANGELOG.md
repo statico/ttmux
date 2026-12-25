@@ -131,6 +131,8 @@
   one column to the left.
 - Copying from a pane that you scrolled back and then made shorter copies the
   lines that it shows.
+- A program that sets a scroll region and prints without moving the cursor starts
+  on the first row of the screen, as in tmux and xterm.
 
 ## 1.4.1 — 2026-12-23
 
