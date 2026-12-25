@@ -117,6 +117,7 @@
 - A window that you resize while a client attaches is filled.
 - `ttmux ls` lists a session with `.new.` in its name, and `ttmux upgrade` works
   with a session name that is almost too long.
+- A client that fell behind gets the right cursor shape when it catches up.
 
 ## 1.4.1 — 2026-12-23
 

@@ -61,6 +61,9 @@ struct Client {
     /// Its queue filled, so frames are skipped until the writer has drained
     /// it and sent a whole repaint in their place.
     behind: bool,
+    /// The last cursor shape there was for it. The app sends one only when it
+    /// changes, so the repaint has to bring it.
+    shape: ServerMsg,
 }
 
 struct State {
@@ -113,7 +116,11 @@ impl Hub {
     /// slow link is not a dead client; one whose writer gave up is gone.
     fn broadcast_locked(&self, st: &mut State, msg: &ServerMsg) {
         let before = st.clients.len();
+        let shape = matches!(msg, ServerMsg::Passthrough(b) if b.ends_with(b" q"));
         st.clients.retain_mut(|c| {
+            if shape {
+                c.shape = msg.clone();
+            }
             if c.behind {
                 return true;
             }
@@ -135,14 +142,16 @@ impl Hub {
     /// the repaint that replaces every frame it missed. Taken under the lock
     /// and with the client put back in step, so frames painted from here on
     /// queue up behind it.
-    fn catch_up(&self, id: u64) -> Option<[ServerMsg; 3]> {
+    fn catch_up(&self, id: u64) -> Option<[ServerMsg; 4]> {
         let mut st = self.state.lock().unwrap();
         let c = st.clients.iter_mut().find(|c| c.id == id && c.behind)?;
         c.behind = false;
+        let shape = c.shape.clone();
         Some([
             ServerMsg::Clear,
             ServerMsg::Draw(snapshot(&st.screen)),
             ServerMsg::Cursor(st.cursor),
+            shape,
         ])
     }
 
@@ -500,6 +509,7 @@ fn client_thread(stream: UnixStream, hub: Arc<Hub>) {
             cols,
             rows,
             behind: false,
+            shape: ServerMsg::Passthrough(vec![]),
         });
         hub.resize_locked(&mut st);
         id
@@ -1096,6 +1106,7 @@ mod tests {
             cols: 2,
             rows: 1,
             behind: false,
+            shape: ServerMsg::Passthrough(vec![]),
         });
 
         // A stalled link: frames pile up past the queue.
@@ -1109,8 +1120,17 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(ServerMsg::Clear)));
         assert!(rx.try_recv().is_err(), "frames behind are skipped");
 
+        // Neovim enters insert mode meanwhile, and says so only once.
+        hub.broadcast(&ServerMsg::Passthrough(b"\x1b[6 q".to_vec()));
+
         // Drained: the writer gets one repaint, then frames flow again.
         let repaint = hub.catch_up(1).expect("a repaint for the missed frames");
+        assert!(
+            repaint
+                .iter()
+                .any(|m| matches!(m, ServerMsg::Passthrough(b) if b == b"\x1b[6 q")),
+            "the cursor keeps the shape it had"
+        );
         assert!(matches!(repaint[2], ServerMsg::Cursor(Some((1, 0)))));
         assert!(hub.catch_up(1).is_none());
         hub.broadcast(&ServerMsg::Clear);
