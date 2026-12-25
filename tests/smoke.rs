@@ -935,6 +935,14 @@ interval = {interval}
 }
 
 #[test]
+fn a_config_that_does_not_parse_is_reported_at_the_start() {
+    let mut h = Harness::start_with_config(80, 24, "[general]\nmouse = false\nshell = /bin/sh\n");
+    h.wait_for("the config error", |s| {
+        s.contains("config: TOML parse error at line 3")
+    });
+}
+
+#[test]
 fn a_custom_widget_shows_what_its_command_printed() {
     let mut h = Harness::start_with_config(80, 24, &widget_config("echo wid''get-ok", 60));
     h.wait_for("the widget's output in the bar", |s| {

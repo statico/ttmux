@@ -162,6 +162,8 @@
 - `ttmux kill-session --help`, and `--help` with the other session commands, prints
   help. Before, it ran the command.
 - Turning `general.mouse` on or off reaches the terminals that are attached.
+- If the config file has an error when a session starts, ttmux shows the error.
+  Before, it used the defaults and said nothing.
 
 ## 1.4.1 — 2026-12-23
 

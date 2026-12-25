@@ -1239,7 +1239,7 @@ impl App {
 
     // ---------------------------------------------------------- dispatch
 
-    fn note(&mut self, msg: impl Into<String>) {
+    pub(crate) fn note(&mut self, msg: impl Into<String>) {
         self.message = Some((msg.into(), Instant::now()));
     }
 

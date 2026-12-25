@@ -978,7 +978,13 @@ fn serve(listener: UnixListener, path: &Path, adopt: Option<Adoption>) -> Result
 
 fn run(listener: UnixListener, adopt: Option<Adoption>) -> Result<()> {
     let cfg_path = crate::config::config_path();
-    let cfg = Config::load(&cfg_path).unwrap_or_default();
+    let (cfg, bad) = match Config::load(&cfg_path) {
+        Ok(cfg) => (cfg, None),
+        Err(e) => {
+            eprintln!("ttmux: {}: {e}; using defaults", cfg_path.display());
+            (Config::default(), Some(format!("config: {e}")))
+        }
+    };
     // Everything the other server has to say happens here, before a single
     // pane is replayed: it is holding the session open until this returns,
     // and both processes are reading the same ptys until it lets go.
@@ -1028,6 +1034,10 @@ fn run(listener: UnixListener, adopt: Option<Adoption>) -> Result<()> {
         None => App::new(cfg, cfg_path, area)?,
         Some((snap, fds)) => App::adopt(cfg, cfg_path, area, snap, fds),
     };
+    // Else a typo loses every setting without a word.
+    if let Some(e) = bad {
+        app.note(e);
+    }
     let mut term = Terminal::new(WireBackend {
         hub: hub.clone(),
         cursor: Position::new(0, 0),
