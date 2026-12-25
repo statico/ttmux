@@ -225,13 +225,13 @@ pub fn encode_key(ev: KeyEvent, app_cursor_keys: bool, kb: Keyboard) -> Vec<u8> 
             }
             out.push(b'\r');
         }
-        KeyCode::Tab => {
+        KeyCode::Tab if !m.contains(KeyModifiers::SHIFT) => {
             if alt {
                 out.push(0x1b);
             }
             out.push(b'\t');
         }
-        KeyCode::BackTab => out.extend_from_slice(b"\x1b[Z"),
+        KeyCode::Tab | KeyCode::BackTab => out.extend_from_slice(b"\x1b[Z"),
         KeyCode::Backspace => {
             if alt {
                 out.push(0x1b);
@@ -259,8 +259,10 @@ pub fn encode_key(ev: KeyEvent, app_cursor_keys: bool, kb: Keyboard) -> Vec<u8> 
                 out.extend_from_slice(&[0x1b, b'O', final_byte]);
             }
         }
-        KeyCode::F(n @ 5..=12) => {
-            const CODES: [u8; 8] = [15, 17, 18, 19, 20, 21, 23, 24];
+        KeyCode::F(n @ 5..=20) => {
+            const CODES: [u8; 16] = [
+                15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 31, 32, 33, 34,
+            ];
             out = tilde_key(CODES[(n - 5) as usize], m);
         }
         _ => {}
@@ -931,6 +933,18 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn keys_past_f12_and_a_shifted_tab_are_sent() {
+        let enc = |code, m| encode_key(key(code, m), false, Keyboard::default());
+        for (n, code) in (13..=20).zip([25, 26, 28, 29, 31, 32, 33, 34]) {
+            let want = format!("\x1b[{code}~").into_bytes();
+            assert_eq!(enc(KeyCode::F(n), KeyModifiers::NONE), want, "f{n}");
+        }
+        assert_eq!(enc(KeyCode::F(13), KeyModifiers::CONTROL), b"\x1b[25;5~");
+        // `send-keys S-Tab`. A terminal's own is `BackTab`.
+        assert_eq!(enc(KeyCode::Tab, KeyModifiers::SHIFT), b"\x1b[Z");
     }
 
     #[test]
