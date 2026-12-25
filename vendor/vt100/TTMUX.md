@@ -38,6 +38,7 @@ can fix what its panes run into. Changes from upstream:
   it.
 - A window title or icon name may contain `;`.
 - `Callbacks::unhandled_dcs` hands over DCS strings, for XTGETTCAP.
+- `CSI s` and `CSI u` save and restore the cursor, like `ESC 7` and `ESC 8`.
 - `Callbacks::reset` is called after a full reset (RIS).
 - `Callbacks::unhandled_osc` is told whether the OSC ended with BEL, so a
   reply can end the same way.

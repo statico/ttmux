@@ -283,6 +283,13 @@ fn text_wraps_on_tiny_screens() {
 }
 
 #[test]
+fn csi_s_and_u_save_and_restore_the_cursor() {
+    // A prompt that puts a clock in the corner and comes back.
+    let p = screen("$ ls\x1b[s\x1b[1;16H12:00\x1b[u -l");
+    assert_eq!(p.screen().contents(), "$ ls -l        12:00");
+}
+
+#[test]
 fn narrowing_through_a_wide_character_leaves_no_half_of_it() {
     // What a shell does on SIGWINCH: back to the margin, then erase or redraw.
     for redraw in ["\r\x1b[K", "\rabcd", "\r\x1b[P", "\x1b[1;3H\x1b[X"] {

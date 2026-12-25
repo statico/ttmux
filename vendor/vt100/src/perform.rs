@@ -152,6 +152,7 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
                     params,
                     self.screen.grid().size(),
                 )),
+                's' => self.screen.decsc(),
                 't' => {
                     let mut params_iter = params.iter();
                     let op =
@@ -177,6 +178,7 @@ impl<CB: crate::callbacks::Callbacks> vte::Perform for WrappedScreen<CB> {
                         );
                     }
                 }
+                'u' => self.screen.decrc(),
                 _ => {
                     self.callbacks.unhandled_csi(
                         &mut self.screen,
