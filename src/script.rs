@@ -293,7 +293,7 @@ pub const COMMANDS: &[Spec] = &[
                 short: Some("-t"),
                 long: "--target",
                 arg: Some("WINDOW"),
-                about: "the window to move it into, by number or name; default the current one",
+                about: "the window to move it into, by number or name; default the one the script runs in",
             },
             Flag {
                 short: Some("-h"),

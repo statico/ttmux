@@ -222,7 +222,7 @@ command.
 | Flag | Meaning |
 |---|---|
 | `-s`, `--source PANE` | the pane to move. Default is the focused one |
-| `-t`, `--target WINDOW` | the window to move it into, by number or name. Default is the current one |
+| `-t`, `--target WINDOW` | the window to move it into, by number or name. Default is the window the script runs in, else the current one |
 | `-h`, `--horizontal` | place it side by side rather than below |
 
 ```
