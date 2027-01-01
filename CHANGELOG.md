@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.1 — 2027-01-01
 
 - The window title of your terminal follows the focused pane. Before, it stayed
   at the command that started ttmux, and Ghostty showed that command on every
