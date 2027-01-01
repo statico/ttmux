@@ -12,7 +12,7 @@ use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
     MouseEventKind,
 };
-use crossterm::{cursor::MoveTo, execute, queue, terminal};
+use crossterm::{cursor::MoveTo, execute, queue, style::Print, terminal};
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Position;
@@ -389,6 +389,8 @@ pub struct App {
     drew_graphics: bool,
     /// The cursor shape last sent to the outer terminal.
     cursor_shape: u16,
+    /// The window title last sent to the outer terminal.
+    host_title: Option<String>,
     /// Whether the terminals attached now were last told to report the mouse.
     mouse: bool,
     /// The pane last told it has focus, `None` while the outer terminal is
@@ -463,7 +465,8 @@ fn setup(cfg: &Config) -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
 
 fn enter(cfg: &Config) -> Result<Terminal<CrosstermBackend<io::Stdout>>> {
     let mut out = io::stdout();
-    execute!(out, terminal::EnterAlternateScreen)?;
+    // Save the window title, which follows the focused pane from here on.
+    execute!(out, Print("\x1b[22;2t"), terminal::EnterAlternateScreen)?;
     // Kitty keyboard disambiguation, so shift+enter and friends arrive
     // distinct and a pane that asks can be told. Ignored where unknown.
     execute!(
@@ -488,7 +491,8 @@ fn restore() -> Result<()> {
         event::DisableFocusChange,
         event::DisableMouseCapture,
         crossterm::cursor::SetCursorStyle::DefaultUserShape,
-        terminal::LeaveAlternateScreen
+        terminal::LeaveAlternateScreen,
+        Print("\x1b[23;2t")
     );
     terminal::disable_raw_mode()?;
     let _ = out.flush();
@@ -539,6 +543,7 @@ impl App {
             caller: None,
             drew_graphics: false,
             cursor_shape: 0,
+            host_title: None,
             focus_told: None,
             host_focused: true,
             colours: None,
@@ -3397,6 +3402,7 @@ impl App {
                 // A client has just attached and does not know the shape: no
                 // program can ask for this one, so the next draw sends it.
                 self.cursor_shape = u16::MAX;
+                self.host_title = None;
                 dirty = true;
                 // Filtered here, against this session's own config: a client
                 // is not the authority on what a pane's environment may be.
@@ -3855,6 +3861,17 @@ impl App {
         if shape != self.cursor_shape {
             host.passthrough(format!("\x1b[{shape} q").as_bytes())?;
             self.cursor_shape = shape;
+        }
+        // The focused pane's title. Without one the window keeps the command
+        // that started ttmux, and Ghostty puts that on every notification.
+        let title: Option<String> = self
+            .slots
+            .get(&self.focus())
+            .map(|s| s.pane.title().replace(char::is_control, ""));
+        if title.is_some() && title != self.host_title {
+            let text = title.as_deref().unwrap_or_default();
+            host.passthrough(format!("\x1b]2;{text}\x1b\\").as_bytes())?;
+            self.host_title = title;
         }
         // Mouse capture is a terminal mode, not a flag we can read back later:
         // toggling `general.mouse` has to actually turn it on or off now, and

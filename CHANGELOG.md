@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The window title of your terminal follows the focused pane. Before, it stayed
+  at the command that started ttmux, and Ghostty showed that command on every
+  desktop notification.
+
 ## 1.5.0 — 2026-12-25
 
 - A terminal that stops reading for a few seconds stays attached, and gets

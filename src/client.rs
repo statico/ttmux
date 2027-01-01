@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::style::Print;
 use crossterm::terminal;
 use crossterm::{execute, queue};
 use ratatui::backend::{Backend, CrosstermBackend};
@@ -33,11 +34,11 @@ const CONNECT_WAIT: Duration = Duration::from_millis(20);
 /// without calling anything that takes a lock.
 static ORIG_TERMIOS: OnceLock<libc::termios> = OnceLock::new();
 
-/// Kitty keyboard flags popped, bracketed paste and focus reports off, default cursor shape, mouse reporting off, alternate screen off, cursor on
+/// Kitty keyboard flags popped, bracketed paste and focus reports off, default cursor shape, mouse reporting off, alternate screen off, window title back, cursor on
 /// -- the same modes `restore` turns off, spelled out so the signal handler
 /// can emit them with a bare `write(2)`.
 const RESET: &[u8] =
-    b"\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[0 q\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1049l\x1b[?25h";
+    b"\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[0 q\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1049l\x1b[23;2t\x1b[?25h";
 
 /// A client that exits leaving raw mode on and the alternate screen up hands
 /// the user a dead shell, so the teardown hangs off `Drop` and runs on every
@@ -66,7 +67,8 @@ fn setup(cfg: &Config) -> Result<()> {
     terminal::enable_raw_mode()?;
     let mut out = io::stdout();
     let entered = (|| -> io::Result<()> {
-        execute!(out, terminal::EnterAlternateScreen)?;
+        // Save the window title, which follows the focused pane from here on.
+        execute!(out, Print("\x1b[22;2t"), terminal::EnterAlternateScreen)?;
         // Kitty keyboard disambiguation, so shift+enter and friends arrive
         // distinct and a pane that asks can be told. Ignored where unknown.
         execute!(
@@ -96,6 +98,7 @@ fn restore() {
         event::DisableMouseCapture,
         crossterm::cursor::SetCursorStyle::DefaultUserShape,
         terminal::LeaveAlternateScreen,
+        Print("\x1b[23;2t"),
         Show
     );
     let _ = terminal::disable_raw_mode();

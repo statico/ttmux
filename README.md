@@ -466,7 +466,8 @@ ttmux supports these terminal features for programs in a pane:
 - Focus events (mode 1004), bracketed paste (mode 2004), SGR mouse
   reporting (modes 1000, 1002, 1003, 1006), and a cursor shape per pane
   (DECSCUSR)
-- Window titles (OSC 0, 1, 2)
+- Window titles (OSC 0, 1, 2). The window of your terminal shows the title of
+  the focused pane.
 - OSC 52 copy to your clipboard, and OSC 9, 99, and 777 notifications.
   You can disable each of them.
 - OSC 9;4 progress. The bar of your terminal shows the active tab, while that

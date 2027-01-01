@@ -470,3 +470,29 @@ fn a_new_client_gets_the_cursor_shape_the_program_asked_for() {
     let mut b = s.attach(100, 40);
     wait_for_bar(&mut b);
 }
+
+#[test]
+fn a_new_client_gets_the_title_of_the_focused_pane() {
+    fn wait_for_title(c: &mut Client) {
+        let deadline = Instant::now() + TIMEOUT;
+        while Instant::now() < deadline {
+            if let Some(ServerMsg::Passthrough(b)) = c.recv() {
+                if b == b"\x1b]2;fix the parser\x1b\\" {
+                    return;
+                }
+            }
+        }
+        panic!("the title never reached the terminal");
+    }
+    let s = Session::start();
+    let mut a = s.attach(100, 40);
+    a.wait_for_column(99);
+    a.type_line("printf '\\033]2;fix the parser\\007'");
+    wait_for_title(&mut a);
+    a.send(&ClientMsg::Detach);
+    drop(a);
+
+    // Same title as before, which this terminal has not heard.
+    let mut b = s.attach(100, 40);
+    wait_for_title(&mut b);
+}
